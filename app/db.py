@@ -19,7 +19,12 @@ def _normalize_dsn_and_ssl(database_url: str) -> tuple[str, ssl.SSLContext]:
     new_query = urlencode(query, doseq=True)
     clean_dsn = urlunparse(parsed._replace(query=new_query))
 
+    # Supabase pooler dùng CA riêng (chuỗi tự ký) nên Python mặc định báo
+    # CERTIFICATE_VERIFY_FAILED. Tắt verify CA tương đương sslmode=require
+    # (vẫn mã hoá TLS toàn bộ kết nối).
     ssl_ctx = ssl.create_default_context()
+    ssl_ctx.check_hostname = False
+    ssl_ctx.verify_mode = ssl.CERT_NONE
     return clean_dsn, ssl_ctx
 
 
