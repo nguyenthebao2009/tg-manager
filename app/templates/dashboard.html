@@ -146,6 +146,22 @@
             <button type="button" class="btn btn-secondary btn-sm" id="btn-save-draft">Lưu nháp</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-schedule-msg">Lên lịch</button>
           </div>
+          <div class="btn-row" style="margin-top: 8px;">
+            <select id="media-kind" style="width: auto; padding: 7px 10px; font-size: 13px;">
+              <option value="photo">Ảnh</option>
+              <option value="video">Video</option>
+              <option value="file">File</option>
+              <option value="voice">Voice</option>
+              <option value="sticker">Sticker</option>
+              <option value="gif">GIF</option>
+            </select>
+            <input id="media-file" type="file" style="flex: 1; font-size: 13px;" />
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-send-media">Gửi tệp</button>
+          </div>
+          <div class="btn-row" style="margin-top: 8px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-send-poll">Tạo bình chọn</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-send-location">Gửi vị trí</button>
+          </div>
         </form>
       </section>
     </div>

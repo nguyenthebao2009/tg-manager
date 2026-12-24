@@ -625,5 +625,74 @@
     }
   });
 
+  // Phase 4: Media, Poll, Location (no contacts)
+  document.getElementById("btn-send-media")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const fileInput = document.getElementById("media-file");
+    const kind = document.getElementById("media-kind")?.value || "file";
+    const file = fileInput?.files?.[0];
+    if (!file) return showAlert(chatAlert, "Hãy chọn tệp trước khi gửi.", true);
+    const form = new FormData();
+    form.append("file", file);
+    form.append("kind", kind);
+    form.append("caption", msgInput.value.trim());
+    if (replyToMsgId) form.append("reply_to", String(replyToMsgId));
+    try {
+      const resp = await fetch(`/api/accounts/${aid}/dialogs/${currentDialog.id}/media`, {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+        body: form,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || "Gửi tệp thất bại.");
+      fileInput.value = "";
+      msgInput.value = "";
+      showAlert(chatAlert, "Đã gửi tệp thành công.", false);
+      await loadMessages();
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+
+  document.getElementById("btn-send-poll")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const question = prompt("Câu hỏi bình chọn:");
+    if (!question) return;
+    const optsRaw = prompt("Các lựa chọn (cách nhau bằng dấu phẩy):");
+    if (!optsRaw) return;
+    const options = optsRaw.split(",").map((s) => s.trim()).filter(Boolean);
+    try {
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/poll`, {
+        method: "POST",
+        body: { question, options, multiple_choice: false },
+      });
+      showAlert(chatAlert, "Đã gửi bình chọn.", false);
+      await loadMessages();
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+
+  document.getElementById("btn-send-location")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const latRaw = prompt("Nhập vĩ độ (latitude), ví dụ: 21.0285");
+    if (!latRaw) return;
+    const lngRaw = prompt("Nhập kinh độ (longitude), ví dụ: 105.8542");
+    if (!lngRaw) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/location`, {
+        method: "POST",
+        body: { latitude: parseFloat(latRaw), longitude: parseFloat(lngRaw) },
+      });
+      showAlert(chatAlert, "Đã gửi vị trí.", false);
+      await loadMessages();
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+
   loadAccounts();
 })();

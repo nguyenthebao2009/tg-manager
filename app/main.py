@@ -8,10 +8,12 @@ from pathlib import Path
 from fastapi import (
     Depends,
     FastAPI,
+    File,
     Form,
     HTTPException,
     Request,
     Response,
+    UploadFile,
     WebSocket,
     WebSocketDisconnect,
     status,
@@ -40,7 +42,7 @@ from pydantic import BaseModel
 from telethon import TelegramClient
 from telethon.errors import FloodWaitError
 
-from app import tg_chat
+from app import tg_chat, tg_media
 from app.config import Settings, load_settings
 from app.db import Database
 from app.security import constant_time_equals, derive_fernet, verify_plain_password
@@ -661,6 +663,91 @@ async def api_mark_read(
     try:
         await tg_chat.mark_read(client, chat_id, max_id=payload.max_id)
         return {"status": "read"}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+class PollPayload(BaseModel):
+    question: str
+    options: list[str]
+    multiple_choice: bool = False
+
+
+class LocationPayload(BaseModel):
+    latitude: float
+    longitude: float
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/media")
+async def api_send_media(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    kind: str = Form(default="file"),
+    caption: str = Form(default=""),
+    reply_to: int | None = Form(default=None),
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    allowed_kinds = {"photo", "video", "file", "voice", "sticker", "gif"}
+    safe_kind = kind if kind in allowed_kinds else "file"
+    try:
+        data = await file.read(tg_media.MAX_UPLOAD_BYTES + 1)
+        return await tg_media.send_media_bytes(
+            client=client,
+            chat_id=chat_id,
+            data=data,
+            filename=file.filename or "upload.bin",
+            caption=caption,
+            kind=safe_kind,
+            reply_to=reply_to,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/poll")
+async def api_send_poll(
+    account_id: int,
+    chat_id: int,
+    payload: PollPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_media.send_poll(
+            client,
+            chat_id,
+            payload.question,
+            payload.options,
+            multiple_choice=payload.multiple_choice,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/location")
+async def api_send_location(
+    account_id: int,
+    chat_id: int,
+    payload: LocationPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_media.send_location(client, chat_id, payload.latitude, payload.longitude)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FloodWaitError as exc:
         raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
