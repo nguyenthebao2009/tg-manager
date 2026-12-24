@@ -8,148 +8,137 @@
   const expiryEl = document.getElementById("session-expiry");
   if (expiryEl && expiryEl.dataset.iso) {
     const dt = new Date(expiryEl.dataset.iso);
-    if (!Number.isNaN(dt.getTime())) {
-      expiryEl.textContent = dt.toLocaleString("vi-VN");
-    }
+    if (!Number.isNaN(dt.getTime())) expiryEl.textContent = dt.toLocaleString("vi-VN");
   }
 
-  // Tabs
-  const tabBtns = document.querySelectorAll(".tab-btn");
-  const tabAccounts = document.getElementById("tab-accounts");
-  const tabChats = document.getElementById("tab-chats");
+  // Bottom Navigation Views
+  const navBtns = document.querySelectorAll(".tg-nav-btn");
+  const views = {
+    chats: document.getElementById("view-chats"),
+    groups: document.getElementById("view-groups"),
+    accounts: document.getElementById("view-accounts"),
+    settings: document.getElementById("view-settings"),
+  };
 
-  function switchTab(name) {
-    tabBtns.forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.tab === name);
+  function switchView(name) {
+    navBtns.forEach((b) => b.classList.toggle("is-active", b.dataset.view === name));
+    Object.keys(views).forEach((k) => {
+      if (views[k]) views[k].hidden = k !== name;
     });
-    if (tabAccounts) tabAccounts.hidden = name !== "accounts";
-    if (tabChats) tabChats.hidden = name !== "chats";
     if (name === "chats") {
       loadDialogs();
       loadFolders();
+    } else if (name === "groups") {
+      loadManagedChats();
+    } else if (name === "settings") {
+      loadProfile();
+      loadSessions();
     }
   }
-
-  tabBtns.forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-  });
+  navBtns.forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
 
   // WebSocket status
   const wsStatusEl = document.getElementById("ws-status");
+  const wsDotEl = document.getElementById("ws-dot");
   if (wsStatusEl) {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${proto}//${window.location.host}/api/ws/status`;
     let retryDelay = 2000;
 
-    function setWsStatus(text, className) {
+    function setWs(text, mode) {
       wsStatusEl.textContent = text;
-      wsStatusEl.className = `stat-value ${className}`;
+      if (wsDotEl) wsDotEl.className = `ws-dot ${mode}`;
     }
 
     function connectWs() {
-      setWsStatus("Đang kết nối...", "text-warning");
-      const socket = new WebSocket(wsUrl);
-      socket.onopen = function () {
+      setWs("Đang kết nối", "");
+      const s = new WebSocket(wsUrl);
+      s.onopen = () => {
         retryDelay = 2000;
-        setWsStatus("Đã kết nối", "text-success");
+        setWs("Trực tuyến", "online");
       };
-      socket.onclose = function (event) {
-        if (event.code === 1008) {
-          setWsStatus("Bị từ chối", "text-error");
-          return;
-        }
-        setWsStatus("Mất kết nối...", "text-warning");
+      s.onclose = (ev) => {
+        if (ev.code === 1008) return setWs("Bị từ chối", "error");
+        setWs("Mất kết nối", "");
         setTimeout(connectWs, retryDelay);
         retryDelay = Math.min(retryDelay * 2, 30000);
       };
-      socket.onerror = function () {
-        setWsStatus("Lỗi kết nối", "text-error");
-      };
+      s.onerror = () => setWs("Lỗi WS", "error");
     }
     connectWs();
   }
 
-  // Helper API
+  // Helpers
   async function apiRequest(url, options) {
     const opts = Object.assign({ method: "GET", headers: {} }, options);
     opts.headers["X-CSRF-Token"] = csrfToken;
-    if (opts.body && typeof opts.body === "object") {
+    if (opts.body && typeof opts.body === "object" && !(opts.body instanceof FormData)) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(opts.body);
     }
     const resp = await fetch(url, opts);
-    let data = {};
-    try {
-      data = await resp.json();
-    } catch (_) {}
-    if (!resp.ok) {
-      throw new Error(data.detail || "Có lỗi xảy ra. Vui lòng thử lại.");
-    }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || "Có lỗi xảy ra. Vui lòng thử lại.");
     return data;
   }
 
-  function showAlert(el, message, isError) {
+  function showAlert(el, msg, isErr) {
     if (!el) return;
-    el.textContent = message;
-    el.className = `alert ${isError ? "alert-error" : "alert-success"}`;
+    el.textContent = msg;
+    el.className = `alert ${isErr ? "alert-error" : "alert-success"}`;
     el.hidden = false;
   }
-
   function hideAlert(el) {
     if (el) el.hidden = true;
   }
+  function initials(name) {
+    const parts = (name || "TG").trim().split(/\s+/);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return (parts[0] || "TG").slice(0, 2).toUpperCase();
+  }
+  function shortTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  }
 
-  // Accounts list & active account
+  function getActiveId() {
+    const v = localStorage.getItem(ACTIVE_KEY);
+    return v ? parseInt(v, 10) : null;
+  }
+  function setActiveId(id) {
+    if (id == null) localStorage.removeItem(ACTIVE_KEY);
+    else localStorage.setItem(ACTIVE_KEY, String(id));
+  }
+
+  // ===== ACCOUNTS =====
   const listEl = document.getElementById("accounts-list");
   const accountsAlert = document.getElementById("accounts-alert");
   const activeLabel = document.getElementById("active-account-label");
 
-  function getActiveId() {
-    const val = localStorage.getItem(ACTIVE_KEY);
-    return val ? parseInt(val, 10) : null;
-  }
-
-  function setActiveId(id) {
-    if (id == null) {
-      localStorage.removeItem(ACTIVE_KEY);
-    } else {
-      localStorage.setItem(ACTIVE_KEY, String(id));
-    }
-  }
-
   function renderAccounts(accounts) {
     if (!listEl) return;
     listEl.innerHTML = "";
-
     if (!accounts.length) {
       setActiveId(null);
       if (activeLabel) activeLabel.textContent = "Chưa có";
-      const p = document.createElement("p");
-      p.className = "muted";
-      p.style.margin = "0";
-      p.textContent = "Chưa có tài khoản Telegram nào. Hãy thêm ở biểu mẫu bên dưới.";
-      listEl.appendChild(p);
+      listEl.innerHTML = '<p class="muted" style="margin:0;">Chưa có tài khoản Telegram nào.</p>';
       return;
     }
-
     let activeId = getActiveId();
     if (!accounts.some((a) => a.id === activeId)) {
       activeId = accounts[0].id;
       setActiveId(activeId);
     }
-
     const activeAcc = accounts.find((a) => a.id === activeId);
-    if (activeLabel && activeAcc) {
-      activeLabel.textContent = activeAcc.display_name;
-    }
+    if (activeLabel && activeAcc) activeLabel.textContent = activeAcc.display_name;
 
     accounts.forEach((acc) => {
       const card = document.createElement("div");
       card.className = `account-item${acc.id === activeId ? " is-selected" : ""}`;
-
       const top = document.createElement("div");
       top.className = "account-top";
-
       const info = document.createElement("div");
       const name = document.createElement("div");
       name.className = "account-name";
@@ -162,77 +151,69 @@
 
       const badge = document.createElement("span");
       badge.className = `badge ${acc.connected ? "badge-ok" : "badge-off"}`;
-      badge.textContent = acc.connected ? "Đang kết nối" : "Đã ngắt";
-
+      badge.textContent = acc.connected ? "Online" : "Ngắt";
       top.appendChild(info);
       top.appendChild(badge);
       card.appendChild(top);
 
       const row = document.createElement("div");
       row.className = "btn-row";
-
-      const btnSelect = document.createElement("button");
-      btnSelect.type = "button";
-      btnSelect.className = `btn btn-sm ${acc.id === activeId ? "btn-primary" : "btn-secondary"}`;
-      btnSelect.textContent = acc.id === activeId ? "Đang chọn" : "Chuyển dùng";
-      btnSelect.disabled = acc.id === activeId;
-      btnSelect.onclick = function () {
+      const bSel = document.createElement("button");
+      bSel.type = "button";
+      bSel.className = `btn btn-sm ${acc.id === activeId ? "btn-primary" : "btn-secondary"}`;
+      bSel.textContent = acc.id === activeId ? "Đang dùng" : "Chuyển";
+      bSel.disabled = acc.id === activeId;
+      bSel.onclick = () => {
         setActiveId(acc.id);
         renderAccounts(accounts);
       };
-
-      const btnLogout = document.createElement("button");
-      btnLogout.type = "button";
-      btnLogout.className = "btn btn-sm btn-secondary";
-      btnLogout.textContent = "Đăng xuất TG";
-      btnLogout.disabled = !acc.is_active;
-      btnLogout.onclick = async function () {
+      const bOut = document.createElement("button");
+      bOut.type = "button";
+      bOut.className = "btn btn-sm btn-secondary";
+      bOut.textContent = "Đăng xuất TG";
+      bOut.disabled = !acc.is_active;
+      bOut.onclick = async () => {
         if (!confirm(`Đăng xuất Telegram của "${acc.display_name}"?`)) return;
-        hideAlert(accountsAlert);
         try {
           await apiRequest(`/api/accounts/${acc.id}/logout`, { method: "POST" });
-          showAlert(accountsAlert, "Đã đăng xuất tài khoản khỏi Telegram.", false);
+          showAlert(accountsAlert, "Đã đăng xuất khỏi Telegram.", false);
           await loadAccounts();
         } catch (err) {
           showAlert(accountsAlert, err.message, true);
         }
       };
-
-      const btnDelete = document.createElement("button");
-      btnDelete.type = "button";
-      btnDelete.className = "btn btn-sm btn-danger";
-      btnDelete.textContent = "Xoá";
-      btnDelete.onclick = async function () {
-        if (!confirm(`Xoá hẳn "${acc.display_name}" khỏi danh sách?`)) return;
-        hideAlert(accountsAlert);
+      const bDel = document.createElement("button");
+      bDel.type = "button";
+      bDel.className = "btn btn-sm btn-danger";
+      bDel.textContent = "Xoá";
+      bDel.onclick = async () => {
+        if (!confirm(`Xoá hẳn "${acc.display_name}"?`)) return;
         try {
           await apiRequest(`/api/accounts/${acc.id}`, { method: "DELETE" });
-          showAlert(accountsAlert, "Đã xoá tài khoản khỏi cơ sở dữ liệu.", false);
+          showAlert(accountsAlert, "Đã xoá tài khoản.", false);
           await loadAccounts();
         } catch (err) {
           showAlert(accountsAlert, err.message, true);
         }
       };
-
-      row.appendChild(btnSelect);
-      row.appendChild(btnLogout);
-      row.appendChild(btnDelete);
+      row.append(bSel, bOut, bDel);
       card.appendChild(row);
       listEl.appendChild(card);
     });
   }
 
   async function loadAccounts() {
-    if (!listEl) return;
     try {
       const data = await apiRequest("/api/accounts");
       renderAccounts(data.accounts || []);
+      return data.accounts || [];
     } catch (err) {
       showAlert(accountsAlert, err.message, true);
+      return [];
     }
   }
 
-  // Phone -> OTP -> 2FA flow
+  // Phone -> OTP -> 2FA
   const phoneForm = document.getElementById("step-phone-form");
   const codeForm = document.getElementById("step-code-form");
   const twoFaForm = document.getElementById("step-2fa-form");
@@ -249,126 +230,121 @@
     codeForm.reset();
     twoFaForm.reset();
   }
-
-  document.getElementById("btn-reset-flow")?.addEventListener("click", () => {
-    hideAlert(flowAlert);
-    resetFlow();
-  });
-  document.getElementById("btn-reset-2fa")?.addEventListener("click", () => {
-    hideAlert(flowAlert);
-    resetFlow();
-  });
+  document.getElementById("btn-reset-flow")?.addEventListener("click", () => { hideAlert(flowAlert); resetFlow(); });
+  document.getElementById("btn-reset-2fa")?.addEventListener("click", () => { hideAlert(flowAlert); resetFlow(); });
 
   phoneForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     hideAlert(flowAlert);
-    const phone = document.getElementById("tg-phone").value.trim();
     const btn = document.getElementById("btn-send-code");
     btn.disabled = true;
-    btn.textContent = "Đang gửi...";
     try {
       const data = await apiRequest("/api/accounts/send-code", {
         method: "POST",
-        body: { phone },
+        body: { phone: document.getElementById("tg-phone").value.trim() },
       });
       currentLoginId = data.login_id;
-      if (codeNote) {
-        codeNote.textContent = `Đã gửi mã OTP tới ${data.phone_masked}. Kiểm tra ứng dụng Telegram.`;
-      }
+      if (codeNote) codeNote.textContent = `Đã gửi OTP tới ${data.phone_masked}.`;
       phoneForm.hidden = true;
       codeForm.hidden = false;
-      document.getElementById("tg-code").focus();
     } catch (err) {
       showAlert(flowAlert, err.message, true);
     } finally {
       btn.disabled = false;
-      btn.textContent = "Gửi mã OTP";
     }
   });
 
   codeForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     hideAlert(flowAlert);
-    const code = document.getElementById("tg-code").value.trim();
-    const btn = document.getElementById("btn-verify-code");
-    btn.disabled = true;
-    btn.textContent = "Đang kiểm tra...";
     try {
       const data = await apiRequest("/api/accounts/verify-code", {
         method: "POST",
-        body: { login_id: currentLoginId, code },
+        body: { login_id: currentLoginId, code: document.getElementById("tg-code").value.trim() },
       });
       if (data.status === "needs_2fa") {
         codeForm.hidden = true;
         twoFaForm.hidden = false;
-        document.getElementById("tg-2fa").focus();
         return;
       }
       setActiveId(data.account.id);
       resetFlow();
-      showAlert(flowAlert, `Đã thêm tài khoản ${data.account.display_name}!`, false);
+      showAlert(flowAlert, `Đã thêm ${data.account.display_name}!`, false);
       await loadAccounts();
     } catch (err) {
       showAlert(flowAlert, err.message, true);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Xác nhận OTP";
     }
   });
 
   twoFaForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     hideAlert(flowAlert);
-    const password = document.getElementById("tg-2fa").value;
-    const btn = document.getElementById("btn-verify-2fa");
-    btn.disabled = true;
-    btn.textContent = "Đang xác minh...";
     try {
       const data = await apiRequest("/api/accounts/verify-2fa", {
         method: "POST",
-        body: { login_id: currentLoginId, password },
+        body: { login_id: currentLoginId, password: document.getElementById("tg-2fa").value },
       });
       setActiveId(data.account.id);
       resetFlow();
-      showAlert(flowAlert, `Đã thêm tài khoản ${data.account.display_name}!`, false);
+      showAlert(flowAlert, `Đã thêm ${data.account.display_name}!`, false);
       await loadAccounts();
     } catch (err) {
       showAlert(flowAlert, err.message, true);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Xác nhận 2FA";
     }
   });
 
-  // Phase 3: Chat & Messaging
+  // ===== CHAT (TELEGRAM STYLE) =====
+  const chatLayout = document.getElementById("chat-layout");
   const chatAlert = document.getElementById("chat-alert");
   const dialogsListEl = document.getElementById("dialogs-list");
   const foldersBarEl = document.getElementById("folders-bar");
   const dialogSearchEl = document.getElementById("dialog-search");
-  const btnToggleArchived = document.getElementById("btn-toggle-archived");
-  const chatRoomCard = document.getElementById("chat-room-card");
+  const pillInbox = document.getElementById("pill-inbox");
+  const pillArchived = document.getElementById("pill-archived");
   const activeChatTitle = document.getElementById("active-chat-title");
   const activeChatMeta = document.getElementById("active-chat-meta");
+  const activeChatAvatar = document.getElementById("active-chat-avatar");
   const messagesListEl = document.getElementById("messages-list");
   const replyBanner = document.getElementById("reply-banner");
   const replyBannerText = document.getElementById("reply-banner-text");
+  const attachPanel = document.getElementById("attach-panel");
   const msgInput = document.getElementById("msg-input");
 
   let showArchived = false;
   let currentDialog = null;
   let replyToMsgId = null;
 
+  pillInbox?.addEventListener("click", () => {
+    showArchived = false;
+    pillInbox.classList.add("active");
+    pillArchived?.classList.remove("active");
+    loadDialogs();
+  });
+  pillArchived?.addEventListener("click", () => {
+    showArchived = true;
+    pillArchived.classList.add("active");
+    pillInbox?.classList.remove("active");
+    loadDialogs();
+  });
+  document.getElementById("btn-back-dialogs")?.addEventListener("click", () => {
+    chatLayout?.classList.remove("in-chat");
+  });
+  document.getElementById("btn-toggle-attach")?.addEventListener("click", () => {
+    if (attachPanel) attachPanel.hidden = !attachPanel.hidden;
+  });
+
   async function loadFolders() {
     const aid = getActiveId();
     if (!aid || !foldersBarEl) return;
-    foldersBarEl.innerHTML = "";
+    foldersBarEl.querySelectorAll(".js-dyn-folder").forEach((el) => el.remove());
     try {
       const data = await apiRequest(`/api/accounts/${aid}/folders`);
       (data.folders || []).forEach((f) => {
-        const chip = document.createElement("span");
-        chip.className = "badge badge-off";
-        chip.textContent = f.title;
-        foldersBarEl.appendChild(chip);
+        const p = document.createElement("button");
+        p.type = "button";
+        p.className = "tg-folder-pill js-dyn-folder";
+        p.textContent = f.title;
+        foldersBarEl.appendChild(p);
       });
     } catch (_) {}
   }
@@ -378,59 +354,71 @@
     if (!dialogsListEl) return;
     hideAlert(chatAlert);
     if (!aid) {
-      dialogsListEl.innerHTML = '<p class="muted" style="margin:0;">Hãy chọn hoặc thêm tài khoản Telegram trước.</p>';
+      dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Vào mục <strong>Tài khoản</strong> để thêm/chọn tài khoản Telegram.</p>';
       return;
     }
     const q = encodeURIComponent(dialogSearchEl?.value.trim() || "");
     try {
-      const data = await apiRequest(
-        `/api/accounts/${aid}/dialogs?archived=${showArchived}&search=${q}&limit=40`
-      );
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs?archived=${showArchived}&search=${q}&limit=40`);
       dialogsListEl.innerHTML = "";
       const dialogs = data.dialogs || [];
       if (!dialogs.length) {
-        dialogsListEl.innerHTML = '<p class="muted" style="margin:0;">Không tìm thấy hội thoại nào.</p>';
+        dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Không có hội thoại nào.</p>';
         return;
       }
       dialogs.forEach((d) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `dialog-item${currentDialog && currentDialog.id === d.id ? " is-selected" : ""}`;
-        btn.onclick = () => openDialog(d);
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = `tg-dialog-row${currentDialog && currentDialog.id === d.id ? " is-selected" : ""}`;
+        row.onclick = () => openDialog(d);
+
+        const av = document.createElement("div");
+        av.className = "tg-avatar";
+        av.textContent = initials(d.title);
+
+        const main = document.createElement("div");
+        main.className = "tg-dialog-main";
 
         const top = document.createElement("div");
-        top.className = "account-top";
+        top.className = "tg-dialog-top";
         const title = document.createElement("div");
-        title.className = "account-name";
-        title.textContent = d.title + (d.muted ? " (tắt TB)" : "");
-        top.appendChild(title);
+        title.className = "tg-dialog-title";
+        title.textContent = (d.muted ? "🔕 " : "") + d.title;
+        const time = document.createElement("div");
+        time.className = "tg-dialog-time";
+        time.textContent = shortTime(d.last_date);
+        top.append(title, time);
+
+        const bottom = document.createElement("div");
+        bottom.className = "tg-dialog-bottom";
+        const prev = document.createElement("div");
+        prev.className = "tg-dialog-preview";
+        prev.textContent = d.last_message || "(trống)";
+        bottom.appendChild(prev);
         if (d.unread_count > 0) {
-          const badge = document.createElement("span");
-          badge.className = "badge badge-ok";
-          badge.textContent = String(d.unread_count);
-          top.appendChild(badge);
+          const u = document.createElement("span");
+          u.className = "tg-unread";
+          u.textContent = String(d.unread_count);
+          bottom.appendChild(u);
         }
-        const preview = document.createElement("div");
-        preview.className = "muted";
-        preview.textContent = d.last_message || "(trống)";
-        btn.appendChild(top);
-        btn.appendChild(preview);
-        dialogsListEl.appendChild(btn);
+
+        main.append(top, bottom);
+        row.append(av, main);
+        dialogsListEl.appendChild(row);
       });
     } catch (err) {
       showAlert(chatAlert, err.message, true);
     }
   }
 
-  async function openDialog(dialog) {
-    currentDialog = dialog;
+  async function openDialog(d) {
+    currentDialog = d;
     replyToMsgId = null;
     if (replyBanner) replyBanner.hidden = true;
-    if (chatRoomCard) chatRoomCard.hidden = false;
-    if (activeChatTitle) activeChatTitle.textContent = dialog.title;
-    if (activeChatMeta) {
-      activeChatMeta.textContent = `ID: ${dialog.id} · ${dialog.archived ? "Đang lưu trữ" : "Hộp thư chính"}`;
-    }
+    chatLayout?.classList.add("in-chat");
+    if (activeChatTitle) activeChatTitle.textContent = d.title;
+    if (activeChatAvatar) activeChatAvatar.textContent = initials(d.title);
+    if (activeChatMeta) activeChatMeta.textContent = `ID: ${d.id}${d.muted ? " · Đã tắt TB" : ""}`;
     await loadMessages();
   }
 
@@ -439,88 +427,99 @@
     if (!aid || !currentDialog || !messagesListEl) return;
     hideAlert(chatAlert);
     try {
-      const data = await apiRequest(
-        `/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35`
-      );
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35`);
       messagesListEl.innerHTML = "";
       (data.messages || []).forEach((m) => {
         const bubble = document.createElement("div");
-        bubble.className = `msg-bubble${m.out ? " is-out" : ""}`;
+        bubble.className = `tg-bubble${m.out ? " is-out" : ""}`;
 
-        const body = document.createElement("div");
-        const prefix = m.pinned ? "[Ghim] " : "";
+        const textDiv = document.createElement("div");
+        const prefix = m.pinned ? "📌 " : "";
         const media = m.media_label ? `${m.media_label} ` : "";
-        body.textContent = `${prefix}${media}${m.text || ""}`.trim() || "(tin nhắn trống)";
-        bubble.appendChild(body);
+        textDiv.textContent = `${prefix}${media}${m.text || ""}`.trim() || "(tin nhắn trống)";
+        bubble.appendChild(textDiv);
 
         if (m.reactions && m.reactions.length) {
           const rx = document.createElement("div");
-          rx.className = "muted";
-          rx.textContent = m.reactions.map((r) => `${r.emoji} ${r.count}`).join("  ");
+          rx.className = "tg-reactions";
+          m.reactions.forEach((r) => {
+            const p = document.createElement("span");
+            p.className = "tg-rx-pill";
+            p.textContent = `${r.emoji} ${r.count}`;
+            rx.appendChild(p);
+          });
           bubble.appendChild(rx);
         }
 
-        const actions = document.createElement("div");
-        actions.className = "msg-actions";
+        const meta = document.createElement("div");
+        meta.className = "tg-bubble-meta";
+        const t = document.createElement("span");
+        t.textContent = shortTime(m.date);
+        meta.appendChild(t);
+        if (m.out) {
+          const chk = document.createElement("span");
+          chk.className = "tg-bubble-checks";
+          chk.textContent = "✓✓";
+          meta.appendChild(chk);
+        }
+        bubble.appendChild(meta);
+
+        const acts = document.createElement("div");
+        acts.className = "tg-msg-actions";
+        acts.hidden = true;
 
         const addAct = (label, fn) => {
           const b = document.createElement("button");
           b.type = "button";
-          b.className = "msg-action-btn";
+          b.className = "tg-msg-act";
           b.textContent = label;
-          b.onclick = fn;
-          actions.appendChild(b);
+          b.onclick = (e) => { e.stopPropagation(); fn(); };
+          acts.appendChild(b);
         };
-
         addAct("Trả lời", () => {
           replyToMsgId = m.id;
-          if (replyBannerText) replyBannerText.textContent = `Đang trả lời #${m.id}`;
+          if (replyBannerText) replyBannerText.textContent = `Trả lời tin #${m.id}`;
           if (replyBanner) replyBanner.hidden = false;
           msgInput?.focus();
         });
         addAct("👍", async () => {
           await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}/reaction`, {
-            method: "POST",
-            body: { emoji: "👍" },
+            method: "POST", body: { emoji: "👍" },
           });
           await loadMessages();
         });
         addAct(m.pinned ? "Bỏ ghim" : "Ghim", async () => {
           await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}/pin`, {
-            method: "POST",
-            body: { unpin: !!m.pinned },
+            method: "POST", body: { unpin: !!m.pinned },
           });
           await loadMessages();
         });
         if (m.out) {
           addAct("Sửa", async () => {
-            const newText = prompt("Nhập nội dung mới:", m.text || "");
-            if (!newText) return;
+            const nt = prompt("Sửa tin nhắn:", m.text || "");
+            if (!nt) return;
             await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}`, {
-              method: "PATCH",
-              body: { text: newText },
+              method: "PATCH", body: { text: nt },
             });
             await loadMessages();
           });
         }
         addAct("Chuyển tiếp", async () => {
-          const toId = prompt("Nhập ID hội thoại đích (hoặc 'me' chưa hỗ trợ, dùng số ID):");
+          const toId = prompt("Nhập ID hội thoại đích:");
           if (!toId) return;
           await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}/forward`, {
-            method: "POST",
-            body: { to_chat_id: parseInt(toId, 10) },
+            method: "POST", body: { to_chat_id: parseInt(toId, 10) },
           });
-          showAlert(chatAlert, "Đã chuyển tiếp tin nhắn.", false);
+          showAlert(chatAlert, "Đã chuyển tiếp.", false);
         });
         addAct("Xoá", async () => {
           if (!confirm("Xoá tin nhắn này?")) return;
-          await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}`, {
-            method: "DELETE",
-          });
+          await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}`, { method: "DELETE" });
           await loadMessages();
         });
 
-        bubble.appendChild(actions);
+        bubble.appendChild(acts);
+        bubble.onclick = () => { acts.hidden = !acts.hidden; };
         messagesListEl.appendChild(bubble);
       });
       messagesListEl.scrollTop = messagesListEl.scrollHeight;
@@ -531,13 +530,8 @@
 
   document.getElementById("btn-refresh-dialogs")?.addEventListener("click", loadDialogs);
   dialogSearchEl?.addEventListener("input", () => {
-    clearTimeout(window._dlgSearchTimer);
-    window._dlgSearchTimer = setTimeout(loadDialogs, 350);
-  });
-  btnToggleArchived?.addEventListener("click", () => {
-    showArchived = !showArchived;
-    btnToggleArchived.textContent = showArchived ? "Hộp thư" : "Lưu trữ";
-    loadDialogs();
+    clearTimeout(window._dlgTimer);
+    window._dlgTimer = setTimeout(loadDialogs, 300);
   });
   document.getElementById("btn-cancel-reply")?.addEventListener("click", () => {
     replyToMsgId = null;
@@ -548,32 +542,23 @@
     const aid = getActiveId();
     if (!aid || !currentDialog) return;
     await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/read`, { method: "POST", body: {} });
-    showAlert(chatAlert, "Đã đánh dấu đã đọc.", false);
+    loadDialogs();
   });
-
   document.getElementById("btn-mute-chat")?.addEventListener("click", async () => {
     const aid = getActiveId();
     if (!aid || !currentDialog) return;
-    const nextMuted = !currentDialog.muted;
-    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/mute`, {
-      method: "POST",
-      body: { muted: nextMuted },
-    });
-    currentDialog.muted = nextMuted;
-    showAlert(chatAlert, nextMuted ? "Đã tắt thông báo." : "Đã bật thông báo.", false);
+    const next = !currentDialog.muted;
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/mute`, { method: "POST", body: { muted: next } });
+    currentDialog.muted = next;
+    loadDialogs();
   });
-
   document.getElementById("btn-archive-chat")?.addEventListener("click", async () => {
     const aid = getActiveId();
     if (!aid || !currentDialog) return;
-    const nextArch = !currentDialog.archived;
-    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/archive`, {
-      method: "POST",
-      body: { archived: nextArch },
-    });
-    currentDialog.archived = nextArch;
-    showAlert(chatAlert, nextArch ? "Đã lưu trữ hội thoại." : "Đã bỏ lưu trữ.", false);
-    await loadDialogs();
+    const next = !currentDialog.archived;
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/archive`, { method: "POST", body: { archived: next } });
+    currentDialog.archived = next;
+    loadDialogs();
   });
 
   document.getElementById("send-message-form")?.addEventListener("submit", async (e) => {
@@ -584,8 +569,7 @@
     if (!text) return;
     try {
       await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
-        method: "POST",
-        body: { text, reply_to: replyToMsgId },
+        method: "POST", body: { text, reply_to: replyToMsgId },
       });
       msgInput.value = "";
       replyToMsgId = null;
@@ -599,56 +583,39 @@
   document.getElementById("btn-save-draft")?.addEventListener("click", async () => {
     const aid = getActiveId();
     if (!aid || !currentDialog) return;
-    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/draft`, {
-      method: "POST",
-      body: { text: msgInput.value },
-    });
-    showAlert(chatAlert, "Đã lưu nháp lên Telegram.", false);
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/draft`, { method: "POST", body: { text: msgInput.value } });
+    showAlert(chatAlert, "Đã lưu nháp.", false);
   });
-
   document.getElementById("btn-schedule-msg")?.addEventListener("click", async () => {
     const aid = getActiveId();
     if (!aid || !currentDialog) return;
     const text = msgInput.value.trim();
-    if (!text) return showAlert(chatAlert, "Hãy nhập nội dung trước khi lên lịch.", true);
-    const iso = prompt("Nhập thời gian ISO (UTC), ví dụ: 2026-12-25T10:00:00Z");
+    if (!text) return;
+    const iso = prompt("Thời gian ISO (UTC), ví dụ: 2026-12-25T10:00:00Z");
     if (!iso) return;
-    try {
-      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
-        method: "POST",
-        body: { text, reply_to: replyToMsgId, schedule_iso: iso },
-      });
-      msgInput.value = "";
-      showAlert(chatAlert, "Đã lên lịch gửi tin nhắn.", false);
-    } catch (err) {
-      showAlert(chatAlert, err.message, true);
-    }
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
+      method: "POST", body: { text, reply_to: replyToMsgId, schedule_iso: iso },
+    });
+    msgInput.value = "";
+    showAlert(chatAlert, "Đã lên lịch.", false);
   });
 
-  // Phase 4: Media, Poll, Location (no contacts)
   document.getElementById("btn-send-media")?.addEventListener("click", async () => {
     const aid = getActiveId();
     if (!aid || !currentDialog) return;
     const fileInput = document.getElementById("media-file");
-    const kind = document.getElementById("media-kind")?.value || "file";
     const file = fileInput?.files?.[0];
-    if (!file) return showAlert(chatAlert, "Hãy chọn tệp trước khi gửi.", true);
+    if (!file) return showAlert(chatAlert, "Hãy chọn tệp.", true);
     const form = new FormData();
     form.append("file", file);
-    form.append("kind", kind);
+    form.append("kind", document.getElementById("media-kind")?.value || "file");
     form.append("caption", msgInput.value.trim());
     if (replyToMsgId) form.append("reply_to", String(replyToMsgId));
     try {
-      const resp = await fetch(`/api/accounts/${aid}/dialogs/${currentDialog.id}/media`, {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrfToken },
-        body: form,
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.detail || "Gửi tệp thất bại.");
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/media`, { method: "POST", body: form });
       fileInput.value = "";
       msgInput.value = "";
-      showAlert(chatAlert, "Đã gửi tệp thành công.", false);
+      if (attachPanel) attachPanel.hidden = true;
       await loadMessages();
     } catch (err) {
       showAlert(chatAlert, err.message, true);
@@ -662,37 +629,208 @@
     if (!question) return;
     const optsRaw = prompt("Các lựa chọn (cách nhau bằng dấu phẩy):");
     if (!optsRaw) return;
-    const options = optsRaw.split(",").map((s) => s.trim()).filter(Boolean);
-    try {
-      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/poll`, {
-        method: "POST",
-        body: { question, options, multiple_choice: false },
-      });
-      showAlert(chatAlert, "Đã gửi bình chọn.", false);
-      await loadMessages();
-    } catch (err) {
-      showAlert(chatAlert, err.message, true);
-    }
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/poll`, {
+      method: "POST", body: { question, options: optsRaw.split(",").map((s) => s.trim()).filter(Boolean) },
+    });
+    await loadMessages();
   });
 
   document.getElementById("btn-send-location")?.addEventListener("click", async () => {
     const aid = getActiveId();
     if (!aid || !currentDialog) return;
-    const latRaw = prompt("Nhập vĩ độ (latitude), ví dụ: 21.0285");
-    if (!latRaw) return;
-    const lngRaw = prompt("Nhập kinh độ (longitude), ví dụ: 105.8542");
-    if (!lngRaw) return;
+    const lat = parseFloat(prompt("Vĩ độ (latitude), vd: 21.0285") || "");
+    const lng = parseFloat(prompt("Kinh độ (longitude), vd: 105.8542") || "");
+    if (Number.isNaN(lat) || Number.isNaN(lng)) return;
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/location`, {
+      method: "POST", body: { latitude: lat, longitude: lng },
+    });
+    await loadMessages();
+  });
+
+  // ===== GROUPS / CHANNELS =====
+  const groupsAlert = document.getElementById("groups-alert");
+  const managedListEl = document.getElementById("managed-list");
+
+  async function loadManagedChats() {
+    const aid = getActiveId();
+    if (!managedListEl) return;
+    if (!aid) {
+      managedListEl.innerHTML = '<p class="muted" style="margin:0;">Chưa chọn tài khoản Telegram.</p>';
+      return;
+    }
     try {
-      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/location`, {
-        method: "POST",
-        body: { latitude: parseFloat(latRaw), longitude: parseFloat(lngRaw) },
+      const data = await apiRequest(`/api/accounts/${aid}/managed-chats`);
+      managedListEl.innerHTML = "";
+      const chats = data.chats || [];
+      if (!chats.length) {
+        managedListEl.innerHTML = '<p class="muted" style="margin:0;">Không có nhóm/kênh nào bạn quản trị.</p>';
+        return;
+      }
+      chats.forEach((c) => {
+        const item = document.createElement("div");
+        item.className = "account-item";
+        const top = document.createElement("div");
+        top.className = "account-top";
+        const title = document.createElement("div");
+        title.className = "account-name";
+        title.textContent = `${c.title} (${c.type === "channel" ? "Kênh" : "Nhóm"})`;
+        top.appendChild(title);
+        item.appendChild(top);
+
+        const row = document.createElement("div");
+        row.className = "btn-row";
+        const bLink = document.createElement("button");
+        bLink.type = "button";
+        bLink.className = "btn btn-sm btn-secondary";
+        bLink.textContent = "Link mời";
+        bLink.onclick = async () => {
+          const r = await apiRequest(`/api/accounts/${aid}/managed-chats/${c.id}/invite`, { method: "POST" });
+          prompt("Link mời:", r.link || "");
+        };
+        const bEdit = document.createElement("button");
+        bEdit.type = "button";
+        bEdit.className = "btn btn-sm btn-secondary";
+        bEdit.textContent = "Sửa tên";
+        bEdit.onclick = async () => {
+          const nt = prompt("Tên mới:", c.title);
+          if (!nt) return;
+          await apiRequest(`/api/accounts/${aid}/managed-chats/${c.id}`, { method: "PATCH", body: { title: nt } });
+          showAlert(groupsAlert, "Đã cập nhật tên.", false);
+          loadManagedChats();
+        };
+        const bBan = document.createElement("button");
+        bBan.type = "button";
+        bBan.className = "btn btn-sm btn-danger";
+        bBan.textContent = "Cấm ID";
+        bBan.onclick = async () => {
+          const uid = parseInt(prompt("Nhập User ID cần cấm:") || "", 10);
+          if (Number.isNaN(uid)) return;
+          await apiRequest(`/api/accounts/${aid}/managed-chats/${c.id}/ban`, { method: "POST", body: { user_id: uid, unban: false } });
+          showAlert(groupsAlert, `Đã cấm user ${uid}.`, false);
+        };
+        row.append(bLink, bEdit, bBan);
+        item.appendChild(row);
+        managedListEl.appendChild(item);
       });
-      showAlert(chatAlert, "Đã gửi vị trí.", false);
-      await loadMessages();
     } catch (err) {
-      showAlert(chatAlert, err.message, true);
+      showAlert(groupsAlert, err.message, true);
+    }
+  }
+
+  document.getElementById("btn-refresh-managed")?.addEventListener("click", loadManagedChats);
+  document.getElementById("create-chat-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const aid = getActiveId();
+    if (!aid) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/managed-chats`, {
+        method: "POST",
+        body: {
+          title: document.getElementById("new-chat-title").value.trim(),
+          about: document.getElementById("new-chat-about").value.trim(),
+          is_channel: document.getElementById("new-chat-type").value === "channel",
+        },
+      });
+      e.target.reset();
+      showAlert(groupsAlert, "Đã tạo thành công!", false);
+      loadManagedChats();
+    } catch (err) {
+      showAlert(groupsAlert, err.message, true);
     }
   });
 
-  loadAccounts();
+  // ===== SETTINGS =====
+  const settingsAlert = document.getElementById("settings-alert");
+  const sessionsListEl = document.getElementById("sessions-list");
+
+  async function loadProfile() {
+    const aid = getActiveId();
+    if (!aid) return;
+    try {
+      const p = await apiRequest(`/api/accounts/${aid}/settings/profile`);
+      document.getElementById("pf-first").value = p.first_name || "";
+      document.getElementById("pf-last").value = p.last_name || "";
+      document.getElementById("pf-about").value = p.about || "";
+    } catch (_) {}
+  }
+
+  document.getElementById("profile-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const aid = getActiveId();
+    if (!aid) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/settings/profile`, {
+        method: "POST",
+        body: {
+          first_name: document.getElementById("pf-first").value.trim(),
+          last_name: document.getElementById("pf-last").value.trim(),
+          about: document.getElementById("pf-about").value.trim(),
+        },
+      });
+      showAlert(settingsAlert, "Đã cập nhật hồ sơ.", false);
+    } catch (err) {
+      showAlert(settingsAlert, err.message, true);
+    }
+  });
+
+  document.getElementById("btn-upload-avatar")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    const fi = document.getElementById("avatar-file");
+    const file = fi?.files?.[0];
+    if (!aid || !file) return showAlert(settingsAlert, "Hãy chọn ảnh.", true);
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      await apiRequest(`/api/accounts/${aid}/settings/photo`, { method: "POST", body: form });
+      fi.value = "";
+      showAlert(settingsAlert, "Đã đổi ảnh đại diện.", false);
+    } catch (err) {
+      showAlert(settingsAlert, err.message, true);
+    }
+  });
+
+  async function loadSessions() {
+    const aid = getActiveId();
+    if (!aid || !sessionsListEl) return;
+    try {
+      const data = await apiRequest(`/api/accounts/${aid}/settings/sessions`);
+      sessionsListEl.innerHTML = "";
+      (data.sessions || []).forEach((s) => {
+        const item = document.createElement("div");
+        item.className = "account-item";
+        const top = document.createElement("div");
+        top.className = "account-top";
+        const title = document.createElement("div");
+        title.className = "account-name";
+        title.textContent = `${s.device_model} · ${s.platform}${s.current ? " (Hiện tại)" : ""}`;
+        top.appendChild(title);
+        if (!s.current) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn btn-sm btn-danger";
+          b.textContent = "Đăng xuất";
+          b.onclick = async () => {
+            if (!confirm("Ngắt phiên thiết bị này?")) return;
+            await apiRequest(`/api/accounts/${aid}/settings/sessions/${s.hash}`, { method: "DELETE" });
+            loadSessions();
+          };
+          top.appendChild(b);
+        }
+        const sub = document.createElement("div");
+        sub.className = "muted";
+        sub.textContent = `${s.app_name} · ${s.country}`;
+        item.append(top, sub);
+        sessionsListEl.appendChild(item);
+      });
+    } catch (err) {
+      showAlert(settingsAlert, err.message, true);
+    }
+  }
+  document.getElementById("btn-refresh-sessions")?.addEventListener("click", loadSessions);
+
+  // Init
+  loadAccounts().then(() => {
+    loadDialogs();
+    loadFolders();
+  });
 })();

@@ -2,176 +2,261 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  <title>Bảng điều khiển — Quản lý Telegram</title>
+  <title>Telegram Manager</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="topbar-title">
-        <span class="brand-badge" style="width: 34px; height: 34px; font-size: 14px; border-radius: 10px;">TG</span>
-        <span>Quản lý Telegram</span>
+  <div class="tg-app">
+    <header class="tg-header">
+      <div class="tg-header-left">
+        <div class="tg-logo">TG</div>
+        <div style="min-width:0;">
+          <div class="tg-header-title">Quản lý Telegram</div>
+          <div class="tg-header-sub">
+            <span id="ws-dot" class="ws-dot"></span>
+            <span id="ws-status">Đang kết nối...</span>
+            <span>·</span>
+            <span id="active-account-label">Chưa chọn</span>
+          </div>
+        </div>
       </div>
-      <form method="post" action="/logout" style="margin: 0;">
+      <form method="post" action="/logout" style="margin:0;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="btn btn-danger" type="submit" style="padding: 8px 12px; font-size: 14px;">Đăng xuất</button>
+        <button class="btn btn-sm btn-danger" type="submit">Thoát</button>
       </form>
+    </header>
+
+    <div class="tg-body">
+      <!-- VIEW 1: CHAT (Telegram Split / Mobile Full-screen) -->
+      <section id="view-chats" class="tg-view" style="overflow:hidden;">
+        <div id="chat-layout" class="tg-chat-layout">
+          <aside class="tg-sidebar">
+            <div class="tg-search-wrap">
+              <input id="dialog-search" class="tg-search" type="text" placeholder="Tìm kiếm hội thoại...">
+              <button type="button" class="tg-icon-btn" id="btn-refresh-dialogs" title="Tải lại">↻</button>
+            </div>
+            <div id="folders-bar" class="tg-folders">
+              <button type="button" class="tg-folder-pill active" id="pill-inbox">Tất cả</button>
+              <button type="button" class="tg-folder-pill" id="pill-archived">Lưu trữ</button>
+            </div>
+            <div id="chat-alert" class="alert" hidden style="margin:6px 10px 0;"></div>
+            <div id="dialogs-list" class="tg-dialog-list">
+              <p class="muted" style="padding:14px; margin:0;">Đang tải hội thoại...</p>
+            </div>
+          </aside>
+
+          <main class="tg-chat-pane">
+            <div class="tg-chat-header">
+              <div class="tg-header-left">
+                <button type="button" class="tg-icon-btn" id="btn-back-dialogs" title="Quay lại">←</button>
+                <div class="tg-avatar" id="active-chat-avatar" style="width:36px;height:36px;font-size:14px;">TG</div>
+                <div style="min-width:0;">
+                  <div class="tg-dialog-title" id="active-chat-title">Chọn một hội thoại</div>
+                  <div class="muted" id="active-chat-meta" style="font-size:11px;"></div>
+                </div>
+              </div>
+              <div class="btn-row" style="gap:4px;">
+                <button type="button" class="tg-icon-btn" id="btn-mark-read" title="Đánh dấu đã đọc">✓✓</button>
+                <button type="button" class="tg-icon-btn" id="btn-mute-chat" title="Tắt/Bật thông báo">🔕</button>
+                <button type="button" class="tg-icon-btn" id="btn-archive-chat" title="Lưu trữ">🗄</button>
+              </div>
+            </div>
+
+            <div id="messages-list" class="tg-messages">
+              <p class="muted" style="text-align:center; margin-top:24px;">Chọn một cuộc trò chuyện để bắt đầu nhắn tin.</p>
+            </div>
+
+            <div id="reply-banner" class="tg-reply-bar" hidden>
+              <span id="reply-banner-text"></span>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-cancel-reply" style="padding:2px 8px;">✕</button>
+            </div>
+
+            <div id="attach-panel" class="tg-attach-panel" hidden>
+              <div class="btn-row">
+                <select id="media-kind" style="width:auto; padding:6px 10px; font-size:13px;">
+                  <option value="photo">Ảnh</option>
+                  <option value="video">Video</option>
+                  <option value="file">File</option>
+                  <option value="voice">Voice</option>
+                  <option value="sticker">Sticker</option>
+                  <option value="gif">GIF</option>
+                </select>
+                <input id="media-file" type="file" style="flex:1; font-size:12px;">
+                <button type="button" class="btn btn-sm btn-primary" id="btn-send-media">Gửi tệp</button>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-send-poll">Bình chọn</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-send-location">Vị trí</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-save-draft">Lưu nháp</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-schedule-msg">Lên lịch</button>
+              </div>
+            </div>
+
+            <form id="send-message-form" class="tg-composer" autocomplete="off">
+              <button type="button" class="tg-icon-btn" id="btn-toggle-attach" title="Đính kèm">📎</button>
+              <textarea id="msg-input" rows="1" placeholder="Tin nhắn"></textarea>
+              <button type="submit" class="tg-send-btn" id="btn-send-msg" title="Gửi">➤</button>
+            </form>
+          </main>
+        </div>
+      </section>
+
+      <!-- VIEW 2: NHÓM & KÊNH QUẢN TRỊ -->
+      <section id="view-groups" class="tg-view" hidden>
+        <div class="tg-view-pad">
+          <div class="panel-card">
+            <div class="account-top" style="margin-bottom:8px;">
+              <h2 style="margin:0;">Nhóm / Kênh tôi quản trị</h2>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-refresh-managed">Tải lại</button>
+            </div>
+            <div id="groups-alert" class="alert" hidden></div>
+            <div id="managed-list" class="account-list">
+              <p class="muted" style="margin:0;">Bấm Tải lại để xem danh sách nhóm/kênh bạn quản trị.</p>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <h2>Tạo nhóm / kênh mới</h2>
+            <form id="create-chat-form" autocomplete="off">
+              <div class="field">
+                <label for="new-chat-title">Tên nhóm / kênh</label>
+                <input id="new-chat-title" type="text" required placeholder="Ví dụ: Nhóm gia đình">
+              </div>
+              <div class="field">
+                <label for="new-chat-about">Mô tả</label>
+                <input id="new-chat-about" type="text" placeholder="Mô tả ngắn (tuỳ chọn)">
+              </div>
+              <div class="btn-row" style="align-items:center;">
+                <select id="new-chat-type" style="flex:1;">
+                  <option value="group">Nhóm (Supergroup)</option>
+                  <option value="channel">Kênh (Channel)</option>
+                </select>
+                <button type="submit" class="btn btn-primary">Tạo mới</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: TÀI KHOẢN -->
+      <section id="view-accounts" class="tg-view" hidden>
+        <div class="tg-view-pad">
+          <div class="panel-card">
+            <h2>Tài khoản Telegram</h2>
+            <div id="accounts-alert" class="alert" hidden></div>
+            <div id="accounts-list" class="account-list">
+              <p class="muted" style="margin:0;">Đang tải danh sách...</p>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <h2>Thêm tài khoản mới</h2>
+            <p class="subtitle" style="margin-bottom:12px;">Session mã hoá Fernet (HKDF từ SECRET_KEY) trong Supabase.</p>
+            <div id="login-flow-alert" class="alert" hidden></div>
+
+            <form id="step-phone-form" autocomplete="off">
+              <div class="field">
+                <label for="tg-phone">Số điện thoại (kèm mã quốc gia)</label>
+                <input id="tg-phone" type="tel" placeholder="+84912345678" required>
+              </div>
+              <button class="btn btn-primary btn-full" type="submit" id="btn-send-code">Gửi mã OTP</button>
+            </form>
+
+            <form id="step-code-form" hidden autocomplete="off">
+              <p class="muted" id="code-sent-note" style="margin:0 0 10px;"></p>
+              <div class="field">
+                <label for="tg-code">Mã OTP Telegram</label>
+                <input id="tg-code" type="text" inputmode="numeric" placeholder="Nhập mã 5 số" required>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" type="submit" id="btn-verify-code" style="flex:1;">Xác nhận OTP</button>
+                <button class="btn btn-secondary" type="button" id="btn-reset-flow">Huỷ</button>
+              </div>
+            </form>
+
+            <form id="step-2fa-form" hidden autocomplete="off">
+              <p class="muted" style="margin:0 0 10px;">Nhập mật khẩu xác minh 2 bước (2FA).</p>
+              <div class="field">
+                <label for="tg-2fa">Mật khẩu 2FA</label>
+                <input id="tg-2fa" type="password" placeholder="Nhập mật khẩu 2FA" required>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" type="submit" id="btn-verify-2fa" style="flex:1;">Xác nhận 2FA</button>
+                <button class="btn btn-secondary" type="button" id="btn-reset-2fa">Huỷ</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: CÀI ĐẶT -->
+      <section id="view-settings" class="tg-view" hidden>
+        <div class="tg-view-pad">
+          <div class="panel-card">
+            <h2>Hồ sơ tài khoản</h2>
+            <div id="settings-alert" class="alert" hidden></div>
+            <form id="profile-form" autocomplete="off">
+              <div class="field">
+                <label for="pf-first">Tên</label>
+                <input id="pf-first" type="text" required>
+              </div>
+              <div class="field">
+                <label for="pf-last">Họ</label>
+                <input id="pf-last" type="text">
+              </div>
+              <div class="field">
+                <label for="pf-about">Tiểu sử (Bio)</label>
+                <input id="pf-about" type="text">
+              </div>
+              <button type="submit" class="btn btn-primary btn-full">Lưu hồ sơ</button>
+            </form>
+          </div>
+
+          <div class="panel-card">
+            <h2>Ảnh đại diện</h2>
+            <div class="btn-row" style="align-items:center;">
+              <input id="avatar-file" type="file" accept="image/*" style="flex:1;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-upload-avatar">Cập nhật</button>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="account-top" style="margin-bottom:8px;">
+              <h2 style="margin:0;">Thiết bị đăng nhập</h2>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-refresh-sessions">Tải lại</button>
+            </div>
+            <div id="sessions-list" class="account-list">
+              <p class="muted" style="margin:0;">Bấm Tải lại để xem các thiết bị.</p>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <p class="muted" style="margin:0;">
+              Hết hạn phiên admin: <strong id="session-expiry" data-iso="{{ session_expires_at }}">...</strong>
+            </p>
+          </div>
+        </div>
+      </section>
     </div>
-  </header>
 
-  <main class="container">
-    <section class="card card-wide" style="max-width: none;">
-      <div class="status-grid">
-        <div class="stat-box">
-          <div class="stat-label">Trạng thái phiên</div>
-          <div class="stat-value text-success">Đã xác thực</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Thời gian thực</div>
-          <div id="ws-status" class="stat-value text-warning">Đang kết nối...</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Tài khoản đang chọn</div>
-          <div id="active-account-label" class="stat-value">Chưa chọn</div>
-        </div>
-      </div>
-    </section>
-
-    <nav class="tab-bar" aria-label="Điều hướng chính">
-      <button type="button" class="tab-btn is-active" data-tab="accounts">Tài khoản</button>
-      <button type="button" class="tab-btn" data-tab="chats">Chat &amp; Tin nhắn</button>
+    <!-- Bottom Navigation Bar (Telegram Mobile style) -->
+    <nav class="tg-bottom-nav" aria-label="Điều hướng">
+      <button type="button" class="tg-nav-btn is-active" data-view="chats">
+        <span class="ico">💬</span><span>Chat</span>
+      </button>
+      <button type="button" class="tg-nav-btn" data-view="groups">
+        <span class="ico">👥</span><span>Nhóm</span>
+      </button>
+      <button type="button" class="tg-nav-btn" data-view="accounts">
+        <span class="ico">👤</span><span>Tài khoản</span>
+      </button>
+      <button type="button" class="tg-nav-btn" data-view="settings">
+        <span class="ico">⚙️</span><span>Cài đặt</span>
+      </button>
     </nav>
-
-    <!-- TAB: TÀI KHOẢN -->
-    <div id="tab-accounts" class="tab-panel">
-      <section class="card card-wide" style="max-width: none;">
-        <h2>Tài khoản Telegram</h2>
-        <div id="accounts-alert" class="alert" hidden role="alert"></div>
-        <div id="accounts-list" class="account-list">
-          <p class="muted" style="margin: 0;">Đang tải danh sách...</p>
-        </div>
-      </section>
-
-      <section class="card card-wide" style="max-width: none;">
-        <h2>Thêm tài khoản mới</h2>
-        <p class="subtitle" style="margin-bottom: 14px;">
-          Session được mã hoá Fernet (HKDF từ SECRET_KEY) trước khi lưu Supabase.
-        </p>
-
-        <div id="login-flow-alert" class="alert" hidden role="alert"></div>
-
-        <form id="step-phone-form" autocomplete="off">
-          <div class="field">
-            <label for="tg-phone">Số điện thoại (kèm mã quốc gia)</label>
-            <input id="tg-phone" type="tel" placeholder="+84912345678" required>
-          </div>
-          <button class="btn btn-primary btn-full" type="submit" id="btn-send-code">Gửi mã OTP</button>
-        </form>
-
-        <form id="step-code-form" hidden autocomplete="off">
-          <p class="muted" id="code-sent-note" style="margin: 0 0 12px;"></p>
-          <div class="field">
-            <label for="tg-code">Mã OTP Telegram</label>
-            <input id="tg-code" type="text" inputmode="numeric" placeholder="Nhập mã 5 số" required>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-primary" type="submit" id="btn-verify-code" style="flex: 1;">Xác nhận OTP</button>
-            <button class="btn btn-secondary" type="button" id="btn-reset-flow">Huỷ</button>
-          </div>
-        </form>
-
-        <form id="step-2fa-form" hidden autocomplete="off">
-          <p class="muted" style="margin: 0 0 12px;">Tài khoản bật xác minh 2 bước (2FA). Vui lòng nhập mật khẩu đám mây.</p>
-          <div class="field">
-            <label for="tg-2fa">Mật khẩu 2FA</label>
-            <input id="tg-2fa" type="password" placeholder="Nhập mật khẩu 2FA" required>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-primary" type="submit" id="btn-verify-2fa" style="flex: 1;">Xác nhận 2FA</button>
-            <button class="btn btn-secondary" type="button" id="btn-reset-2fa">Huỷ</button>
-          </div>
-        </form>
-      </section>
-    </div>
-
-    <!-- TAB: CHAT & TIN NHẮN -->
-    <div id="tab-chats" class="tab-panel" hidden>
-      <section class="card card-wide" style="max-width: none;">
-        <div class="account-top" style="margin-bottom: 10px;">
-          <h2 style="margin: 0;">Danh sách hội thoại</h2>
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-refresh-dialogs">Tải lại</button>
-        </div>
-
-        <div id="chat-alert" class="alert" hidden role="alert"></div>
-
-        <div class="btn-row" style="margin-bottom: 10px;">
-          <input id="dialog-search" type="text" placeholder="Tìm theo tên..." style="flex: 1;">
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-toggle-archived">Lưu trữ</button>
-        </div>
-
-        <div id="folders-bar" class="btn-row" style="margin-bottom: 10px;"></div>
-        <div id="dialogs-list" class="dialog-list">
-          <p class="muted" style="margin: 0;">Chọn tài khoản đang kết nối rồi bấm Tải lại.</p>
-        </div>
-      </section>
-
-      <section class="card card-wide" id="chat-room-card" hidden style="max-width: none;">
-        <div class="account-top" style="margin-bottom: 10px;">
-          <div>
-            <h2 id="active-chat-title" style="margin: 0;">Hội thoại</h2>
-            <div class="muted" id="active-chat-meta"></div>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn btn-sm btn-secondary" id="btn-mark-read">Đã đọc</button>
-            <button type="button" class="btn btn-sm btn-secondary" id="btn-mute-chat">Tắt TB</button>
-            <button type="button" class="btn btn-sm btn-secondary" id="btn-archive-chat">Lưu trữ</button>
-          </div>
-        </div>
-
-        <div id="messages-list" class="messages-list"></div>
-
-        <div id="reply-banner" class="reply-banner" hidden>
-          <span id="reply-banner-text"></span>
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-cancel-reply">Huỷ</button>
-        </div>
-
-        <form id="send-message-form" autocomplete="off" style="margin-top: 12px;">
-          <div class="field" style="margin-bottom: 8px;">
-            <textarea id="msg-input" rows="2" placeholder="Nhập tin nhắn..."></textarea>
-          </div>
-          <div class="btn-row">
-            <button type="submit" class="btn btn-primary" id="btn-send-msg" style="flex: 1;">Gửi</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-save-draft">Lưu nháp</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-schedule-msg">Lên lịch</button>
-          </div>
-          <div class="btn-row" style="margin-top: 8px;">
-            <select id="media-kind" style="width: auto; padding: 7px 10px; font-size: 13px;">
-              <option value="photo">Ảnh</option>
-              <option value="video">Video</option>
-              <option value="file">File</option>
-              <option value="voice">Voice</option>
-              <option value="sticker">Sticker</option>
-              <option value="gif">GIF</option>
-            </select>
-            <input id="media-file" type="file" style="flex: 1; font-size: 13px;" />
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-send-media">Gửi tệp</button>
-          </div>
-          <div class="btn-row" style="margin-top: 8px;">
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-send-poll">Tạo bình chọn</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-send-location">Gửi vị trí</button>
-          </div>
-        </form>
-      </section>
-    </div>
-
-    <section class="card card-wide" style="max-width: none;">
-      <p class="muted" style="margin: 0;">
-        Hết hạn phiên admin: <strong id="session-expiry" data-iso="{{ session_expires_at }}">...</strong>
-      </p>
-    </section>
-  </main>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>
