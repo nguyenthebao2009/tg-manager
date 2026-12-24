@@ -33,63 +33,122 @@
           <div id="ws-status" class="stat-value text-warning">Đang kết nối...</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Đang chọn</div>
+          <div class="stat-label">Tài khoản đang chọn</div>
           <div id="active-account-label" class="stat-value">Chưa chọn</div>
         </div>
       </div>
     </section>
 
-    <section class="card card-wide" style="max-width: none;">
-      <h2>Tài khoản Telegram</h2>
-      <div id="accounts-alert" class="alert" hidden role="alert"></div>
-      <div id="accounts-list" class="account-list">
-        <p class="muted" style="margin: 0;">Đang tải danh sách...</p>
-      </div>
-    </section>
+    <nav class="tab-bar" aria-label="Điều hướng chính">
+      <button type="button" class="tab-btn is-active" data-tab="accounts">Tài khoản</button>
+      <button type="button" class="tab-btn" data-tab="chats">Chat &amp; Tin nhắn</button>
+    </nav>
 
-    <section class="card card-wide" style="max-width: none;">
-      <h2>Thêm tài khoản mới</h2>
-      <p class="subtitle" style="margin-bottom: 14px;">
-        Session được mã hoá Fernet (HKDF từ SECRET_KEY) trước khi lưu Supabase.
-      </p>
+    <!-- TAB: TÀI KHOẢN -->
+    <div id="tab-accounts" class="tab-panel">
+      <section class="card card-wide" style="max-width: none;">
+        <h2>Tài khoản Telegram</h2>
+        <div id="accounts-alert" class="alert" hidden role="alert"></div>
+        <div id="accounts-list" class="account-list">
+          <p class="muted" style="margin: 0;">Đang tải danh sách...</p>
+        </div>
+      </section>
 
-      <div id="login-flow-alert" class="alert" hidden role="alert"></div>
+      <section class="card card-wide" style="max-width: none;">
+        <h2>Thêm tài khoản mới</h2>
+        <p class="subtitle" style="margin-bottom: 14px;">
+          Session được mã hoá Fernet (HKDF từ SECRET_KEY) trước khi lưu Supabase.
+        </p>
 
-      <!-- Bước 1: Số điện thoại -->
-      <form id="step-phone-form" autocomplete="off">
-        <div class="field">
-          <label for="tg-phone">Số điện thoại (kèm mã quốc gia)</label>
-          <input id="tg-phone" type="tel" placeholder="+84912345678" required>
-        </div>
-        <button class="btn btn-primary btn-full" type="submit" id="btn-send-code">Gửi mã OTP</button>
-      </form>
+        <div id="login-flow-alert" class="alert" hidden role="alert"></div>
 
-      <!-- Bước 2: Mã OTP -->
-      <form id="step-code-form" hidden autocomplete="off">
-        <p class="muted" id="code-sent-note" style="margin: 0 0 12px;"></p>
-        <div class="field">
-          <label for="tg-code">Mã OTP Telegram</label>
-          <input id="tg-code" type="text" inputmode="numeric" placeholder="Nhập mã 5 số" required>
-        </div>
-        <div class="btn-row">
-          <button class="btn btn-primary" type="submit" id="btn-verify-code" style="flex: 1;">Xác nhận OTP</button>
-          <button class="btn btn-secondary" type="button" id="btn-reset-flow">Huỷ</button>
-        </div>
-      </form>
+        <form id="step-phone-form" autocomplete="off">
+          <div class="field">
+            <label for="tg-phone">Số điện thoại (kèm mã quốc gia)</label>
+            <input id="tg-phone" type="tel" placeholder="+84912345678" required>
+          </div>
+          <button class="btn btn-primary btn-full" type="submit" id="btn-send-code">Gửi mã OTP</button>
+        </form>
 
-      <!-- Bước 3: Mật khẩu 2FA -->
-      <form id="step-2fa-form" hidden autocomplete="off">
-        <p class="muted" style="margin: 0 0 12px;">Tài khoản bật xác minh 2 bước (2FA). Vui lòng nhập mật khẩu đám mây.</p>
-        <div class="field">
-          <label for="tg-2fa">Mật khẩu 2FA</label>
-          <input id="tg-2fa" type="password" placeholder="Nhập mật khẩu 2FA" required>
+        <form id="step-code-form" hidden autocomplete="off">
+          <p class="muted" id="code-sent-note" style="margin: 0 0 12px;"></p>
+          <div class="field">
+            <label for="tg-code">Mã OTP Telegram</label>
+            <input id="tg-code" type="text" inputmode="numeric" placeholder="Nhập mã 5 số" required>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" type="submit" id="btn-verify-code" style="flex: 1;">Xác nhận OTP</button>
+            <button class="btn btn-secondary" type="button" id="btn-reset-flow">Huỷ</button>
+          </div>
+        </form>
+
+        <form id="step-2fa-form" hidden autocomplete="off">
+          <p class="muted" style="margin: 0 0 12px;">Tài khoản bật xác minh 2 bước (2FA). Vui lòng nhập mật khẩu đám mây.</p>
+          <div class="field">
+            <label for="tg-2fa">Mật khẩu 2FA</label>
+            <input id="tg-2fa" type="password" placeholder="Nhập mật khẩu 2FA" required>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" type="submit" id="btn-verify-2fa" style="flex: 1;">Xác nhận 2FA</button>
+            <button class="btn btn-secondary" type="button" id="btn-reset-2fa">Huỷ</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <!-- TAB: CHAT & TIN NHẮN -->
+    <div id="tab-chats" class="tab-panel" hidden>
+      <section class="card card-wide" style="max-width: none;">
+        <div class="account-top" style="margin-bottom: 10px;">
+          <h2 style="margin: 0;">Danh sách hội thoại</h2>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-refresh-dialogs">Tải lại</button>
         </div>
-        <div class="btn-row">
-          <button class="btn btn-primary" type="submit" id="btn-verify-2fa" style="flex: 1;">Xác nhận 2FA</button>
-          <button class="btn btn-secondary" type="button" id="btn-reset-2fa">Huỷ</button>
+
+        <div id="chat-alert" class="alert" hidden role="alert"></div>
+
+        <div class="btn-row" style="margin-bottom: 10px;">
+          <input id="dialog-search" type="text" placeholder="Tìm theo tên..." style="flex: 1;">
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-toggle-archived">Lưu trữ</button>
         </div>
-      </form>
-    </section>
+
+        <div id="folders-bar" class="btn-row" style="margin-bottom: 10px;"></div>
+        <div id="dialogs-list" class="dialog-list">
+          <p class="muted" style="margin: 0;">Chọn tài khoản đang kết nối rồi bấm Tải lại.</p>
+        </div>
+      </section>
+
+      <section class="card card-wide" id="chat-room-card" hidden style="max-width: none;">
+        <div class="account-top" style="margin-bottom: 10px;">
+          <div>
+            <h2 id="active-chat-title" style="margin: 0;">Hội thoại</h2>
+            <div class="muted" id="active-chat-meta"></div>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-mark-read">Đã đọc</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-mute-chat">Tắt TB</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-archive-chat">Lưu trữ</button>
+          </div>
+        </div>
+
+        <div id="messages-list" class="messages-list"></div>
+
+        <div id="reply-banner" class="reply-banner" hidden>
+          <span id="reply-banner-text"></span>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-cancel-reply">Huỷ</button>
+        </div>
+
+        <form id="send-message-form" autocomplete="off" style="margin-top: 12px;">
+          <div class="field" style="margin-bottom: 8px;">
+            <textarea id="msg-input" rows="2" placeholder="Nhập tin nhắn..."></textarea>
+          </div>
+          <div class="btn-row">
+            <button type="submit" class="btn btn-primary" id="btn-send-msg" style="flex: 1;">Gửi</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-save-draft">Lưu nháp</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-schedule-msg">Lên lịch</button>
+          </div>
+        </form>
+      </section>
+    </div>
 
     <section class="card card-wide" style="max-width: none;">
       <p class="muted" style="margin: 0;">

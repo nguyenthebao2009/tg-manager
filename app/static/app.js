@@ -13,6 +13,27 @@
     }
   }
 
+  // Tabs
+  const tabBtns = document.querySelectorAll(".tab-btn");
+  const tabAccounts = document.getElementById("tab-accounts");
+  const tabChats = document.getElementById("tab-chats");
+
+  function switchTab(name) {
+    tabBtns.forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.tab === name);
+    });
+    if (tabAccounts) tabAccounts.hidden = name !== "accounts";
+    if (tabChats) tabChats.hidden = name !== "chats";
+    if (name === "chats") {
+      loadDialogs();
+      loadFolders();
+    }
+  }
+
+  tabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
   // WebSocket status
   const wsStatusEl = document.getElementById("ws-status");
   if (wsStatusEl) {
@@ -62,8 +83,7 @@
       data = await resp.json();
     } catch (_) {}
     if (!resp.ok) {
-      const msg = data.detail || "Có lỗi xảy ra. Vui lòng thử lại.";
-      throw new Error(msg);
+      throw new Error(data.detail || "Có lỗi xảy ra. Vui lòng thử lại.");
     }
     return data;
   }
@@ -317,6 +337,291 @@
     } finally {
       btn.disabled = false;
       btn.textContent = "Xác nhận 2FA";
+    }
+  });
+
+  // Phase 3: Chat & Messaging
+  const chatAlert = document.getElementById("chat-alert");
+  const dialogsListEl = document.getElementById("dialogs-list");
+  const foldersBarEl = document.getElementById("folders-bar");
+  const dialogSearchEl = document.getElementById("dialog-search");
+  const btnToggleArchived = document.getElementById("btn-toggle-archived");
+  const chatRoomCard = document.getElementById("chat-room-card");
+  const activeChatTitle = document.getElementById("active-chat-title");
+  const activeChatMeta = document.getElementById("active-chat-meta");
+  const messagesListEl = document.getElementById("messages-list");
+  const replyBanner = document.getElementById("reply-banner");
+  const replyBannerText = document.getElementById("reply-banner-text");
+  const msgInput = document.getElementById("msg-input");
+
+  let showArchived = false;
+  let currentDialog = null;
+  let replyToMsgId = null;
+
+  async function loadFolders() {
+    const aid = getActiveId();
+    if (!aid || !foldersBarEl) return;
+    foldersBarEl.innerHTML = "";
+    try {
+      const data = await apiRequest(`/api/accounts/${aid}/folders`);
+      (data.folders || []).forEach((f) => {
+        const chip = document.createElement("span");
+        chip.className = "badge badge-off";
+        chip.textContent = f.title;
+        foldersBarEl.appendChild(chip);
+      });
+    } catch (_) {}
+  }
+
+  async function loadDialogs() {
+    const aid = getActiveId();
+    if (!dialogsListEl) return;
+    hideAlert(chatAlert);
+    if (!aid) {
+      dialogsListEl.innerHTML = '<p class="muted" style="margin:0;">Hãy chọn hoặc thêm tài khoản Telegram trước.</p>';
+      return;
+    }
+    const q = encodeURIComponent(dialogSearchEl?.value.trim() || "");
+    try {
+      const data = await apiRequest(
+        `/api/accounts/${aid}/dialogs?archived=${showArchived}&search=${q}&limit=40`
+      );
+      dialogsListEl.innerHTML = "";
+      const dialogs = data.dialogs || [];
+      if (!dialogs.length) {
+        dialogsListEl.innerHTML = '<p class="muted" style="margin:0;">Không tìm thấy hội thoại nào.</p>';
+        return;
+      }
+      dialogs.forEach((d) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `dialog-item${currentDialog && currentDialog.id === d.id ? " is-selected" : ""}`;
+        btn.onclick = () => openDialog(d);
+
+        const top = document.createElement("div");
+        top.className = "account-top";
+        const title = document.createElement("div");
+        title.className = "account-name";
+        title.textContent = d.title + (d.muted ? " (tắt TB)" : "");
+        top.appendChild(title);
+        if (d.unread_count > 0) {
+          const badge = document.createElement("span");
+          badge.className = "badge badge-ok";
+          badge.textContent = String(d.unread_count);
+          top.appendChild(badge);
+        }
+        const preview = document.createElement("div");
+        preview.className = "muted";
+        preview.textContent = d.last_message || "(trống)";
+        btn.appendChild(top);
+        btn.appendChild(preview);
+        dialogsListEl.appendChild(btn);
+      });
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  }
+
+  async function openDialog(dialog) {
+    currentDialog = dialog;
+    replyToMsgId = null;
+    if (replyBanner) replyBanner.hidden = true;
+    if (chatRoomCard) chatRoomCard.hidden = false;
+    if (activeChatTitle) activeChatTitle.textContent = dialog.title;
+    if (activeChatMeta) {
+      activeChatMeta.textContent = `ID: ${dialog.id} · ${dialog.archived ? "Đang lưu trữ" : "Hộp thư chính"}`;
+    }
+    await loadMessages();
+  }
+
+  async function loadMessages() {
+    const aid = getActiveId();
+    if (!aid || !currentDialog || !messagesListEl) return;
+    hideAlert(chatAlert);
+    try {
+      const data = await apiRequest(
+        `/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35`
+      );
+      messagesListEl.innerHTML = "";
+      (data.messages || []).forEach((m) => {
+        const bubble = document.createElement("div");
+        bubble.className = `msg-bubble${m.out ? " is-out" : ""}`;
+
+        const body = document.createElement("div");
+        const prefix = m.pinned ? "[Ghim] " : "";
+        const media = m.media_label ? `${m.media_label} ` : "";
+        body.textContent = `${prefix}${media}${m.text || ""}`.trim() || "(tin nhắn trống)";
+        bubble.appendChild(body);
+
+        if (m.reactions && m.reactions.length) {
+          const rx = document.createElement("div");
+          rx.className = "muted";
+          rx.textContent = m.reactions.map((r) => `${r.emoji} ${r.count}`).join("  ");
+          bubble.appendChild(rx);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "msg-actions";
+
+        const addAct = (label, fn) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "msg-action-btn";
+          b.textContent = label;
+          b.onclick = fn;
+          actions.appendChild(b);
+        };
+
+        addAct("Trả lời", () => {
+          replyToMsgId = m.id;
+          if (replyBannerText) replyBannerText.textContent = `Đang trả lời #${m.id}`;
+          if (replyBanner) replyBanner.hidden = false;
+          msgInput?.focus();
+        });
+        addAct("👍", async () => {
+          await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}/reaction`, {
+            method: "POST",
+            body: { emoji: "👍" },
+          });
+          await loadMessages();
+        });
+        addAct(m.pinned ? "Bỏ ghim" : "Ghim", async () => {
+          await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}/pin`, {
+            method: "POST",
+            body: { unpin: !!m.pinned },
+          });
+          await loadMessages();
+        });
+        if (m.out) {
+          addAct("Sửa", async () => {
+            const newText = prompt("Nhập nội dung mới:", m.text || "");
+            if (!newText) return;
+            await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}`, {
+              method: "PATCH",
+              body: { text: newText },
+            });
+            await loadMessages();
+          });
+        }
+        addAct("Chuyển tiếp", async () => {
+          const toId = prompt("Nhập ID hội thoại đích (hoặc 'me' chưa hỗ trợ, dùng số ID):");
+          if (!toId) return;
+          await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}/forward`, {
+            method: "POST",
+            body: { to_chat_id: parseInt(toId, 10) },
+          });
+          showAlert(chatAlert, "Đã chuyển tiếp tin nhắn.", false);
+        });
+        addAct("Xoá", async () => {
+          if (!confirm("Xoá tin nhắn này?")) return;
+          await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}`, {
+            method: "DELETE",
+          });
+          await loadMessages();
+        });
+
+        bubble.appendChild(actions);
+        messagesListEl.appendChild(bubble);
+      });
+      messagesListEl.scrollTop = messagesListEl.scrollHeight;
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  }
+
+  document.getElementById("btn-refresh-dialogs")?.addEventListener("click", loadDialogs);
+  dialogSearchEl?.addEventListener("input", () => {
+    clearTimeout(window._dlgSearchTimer);
+    window._dlgSearchTimer = setTimeout(loadDialogs, 350);
+  });
+  btnToggleArchived?.addEventListener("click", () => {
+    showArchived = !showArchived;
+    btnToggleArchived.textContent = showArchived ? "Hộp thư" : "Lưu trữ";
+    loadDialogs();
+  });
+  document.getElementById("btn-cancel-reply")?.addEventListener("click", () => {
+    replyToMsgId = null;
+    if (replyBanner) replyBanner.hidden = true;
+  });
+
+  document.getElementById("btn-mark-read")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/read`, { method: "POST", body: {} });
+    showAlert(chatAlert, "Đã đánh dấu đã đọc.", false);
+  });
+
+  document.getElementById("btn-mute-chat")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const nextMuted = !currentDialog.muted;
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/mute`, {
+      method: "POST",
+      body: { muted: nextMuted },
+    });
+    currentDialog.muted = nextMuted;
+    showAlert(chatAlert, nextMuted ? "Đã tắt thông báo." : "Đã bật thông báo.", false);
+  });
+
+  document.getElementById("btn-archive-chat")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const nextArch = !currentDialog.archived;
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/archive`, {
+      method: "POST",
+      body: { archived: nextArch },
+    });
+    currentDialog.archived = nextArch;
+    showAlert(chatAlert, nextArch ? "Đã lưu trữ hội thoại." : "Đã bỏ lưu trữ.", false);
+    await loadDialogs();
+  });
+
+  document.getElementById("send-message-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const text = msgInput.value.trim();
+    if (!text) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
+        method: "POST",
+        body: { text, reply_to: replyToMsgId },
+      });
+      msgInput.value = "";
+      replyToMsgId = null;
+      if (replyBanner) replyBanner.hidden = true;
+      await loadMessages();
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+
+  document.getElementById("btn-save-draft")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/draft`, {
+      method: "POST",
+      body: { text: msgInput.value },
+    });
+    showAlert(chatAlert, "Đã lưu nháp lên Telegram.", false);
+  });
+
+  document.getElementById("btn-schedule-msg")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const text = msgInput.value.trim();
+    if (!text) return showAlert(chatAlert, "Hãy nhập nội dung trước khi lên lịch.", true);
+    const iso = prompt("Nhập thời gian ISO (UTC), ví dụ: 2026-12-25T10:00:00Z");
+    if (!iso) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
+        method: "POST",
+        body: { text, reply_to: replyToMsgId, schedule_iso: iso },
+      });
+      msgInput.value = "";
+      showAlert(chatAlert, "Đã lên lịch gửi tin nhắn.", false);
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
     }
   });
 

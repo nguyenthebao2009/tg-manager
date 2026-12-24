@@ -37,7 +37,10 @@ from app.auth import (
     verify_csrf,
 )
 from pydantic import BaseModel
+from telethon import TelegramClient
+from telethon.errors import FloodWaitError
 
+from app import tg_chat
 from app.config import Settings, load_settings
 from app.db import Database
 from app.security import constant_time_equals, derive_fernet, verify_plain_password
@@ -379,6 +382,289 @@ async def api_delete_account(
     return {"status": "deleted", "account_id": account_id}
 
 
+def _require_client(request: Request, account_id: int) -> TelegramClient:
+    client = _get_tg(request).get_client(account_id)
+    if client is None or not client.is_connected():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tài khoản chưa kết nối. Vui lòng đăng nhập lại tài khoản Telegram.",
+        )
+    return client
+
+
+class ArchivePayload(BaseModel):
+    archived: bool
+
+
+class MutePayload(BaseModel):
+    muted: bool
+
+
+class SendMessagePayload(BaseModel):
+    text: str
+    reply_to: int | None = None
+    schedule_iso: str | None = None
+
+
+class EditMessagePayload(BaseModel):
+    text: str
+
+
+class ForwardMessagePayload(BaseModel):
+    to_chat_id: int
+
+
+class PinMessagePayload(BaseModel):
+    unpin: bool = False
+
+
+class ReactionPayload(BaseModel):
+    emoji: str
+
+
+class DraftPayload(BaseModel):
+    text: str = ""
+
+
+class ReadPayload(BaseModel):
+    max_id: int | None = None
+
+
+@app.get("/api/accounts/{account_id}/dialogs")
+async def api_list_dialogs(
+    account_id: int,
+    request: Request,
+    archived: bool = False,
+    search: str = "",
+    limit: int = 40,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        items = await tg_chat.list_dialogs(client, archived=archived, search=search, limit=limit)
+        return {"dialogs": items}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.get("/api/accounts/{account_id}/folders")
+async def api_list_folders(
+    account_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        return {"folders": await tg_chat.list_folders(client)}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/archive")
+async def api_archive_dialog(
+    account_id: int,
+    chat_id: int,
+    payload: ArchivePayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.set_dialog_archive(client, chat_id, payload.archived)
+        return {"status": "ok", "archived": payload.archived}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/mute")
+async def api_mute_dialog(
+    account_id: int,
+    chat_id: int,
+    payload: MutePayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.set_dialog_mute(client, chat_id, payload.muted)
+        return {"status": "ok", "muted": payload.muted}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/messages")
+async def api_get_messages(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    limit: int = 35,
+    offset_id: int = 0,
+    search: str = "",
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        msgs = await tg_chat.get_messages(client, chat_id, limit=limit, offset_id=offset_id, search=search)
+        return {"messages": msgs}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/messages")
+async def api_send_message(
+    account_id: int,
+    chat_id: int,
+    payload: SendMessagePayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        msg = await tg_chat.send_message(
+            client,
+            chat_id,
+            payload.text,
+            reply_to=payload.reply_to,
+            schedule_iso=payload.schedule_iso,
+        )
+        return {"message": msg}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.patch("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}")
+async def api_edit_message(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    payload: EditMessagePayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        msg = await tg_chat.edit_message(client, chat_id, msg_id, payload.text)
+        return {"message": msg}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.delete("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}")
+async def api_delete_message(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.delete_message(client, chat_id, msg_id)
+        return {"status": "deleted", "message_id": msg_id}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/forward")
+async def api_forward_message(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    payload: ForwardMessagePayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.forward_message(client, chat_id, payload.to_chat_id, msg_id)
+        return {"status": "forwarded"}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/pin")
+async def api_pin_message(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    payload: PinMessagePayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.pin_message(client, chat_id, msg_id, unpin=payload.unpin)
+        return {"status": "ok", "pinned": not payload.unpin}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/reaction")
+async def api_react_message(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    payload: ReactionPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.send_reaction(client, chat_id, msg_id, payload.emoji)
+        return {"status": "ok"}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/draft")
+async def api_save_draft(
+    account_id: int,
+    chat_id: int,
+    payload: DraftPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.save_draft(client, chat_id, payload.text)
+        return {"status": "saved"}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/read")
+async def api_mark_read(
+    account_id: int,
+    chat_id: int,
+    payload: ReadPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.mark_read(client, chat_id, max_id=payload.max_id)
+        return {"status": "read"}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
 @app.websocket("/api/ws/status")
 async def ws_status(websocket: WebSocket):
     settings: Settings = websocket.app.state.settings
@@ -395,7 +681,7 @@ async def ws_status(websocket: WebSocket):
 
     await websocket.accept()
     try:
-        await websocket.send_json({"type": "connected", "phase": 2})
+        await websocket.send_json({"type": "connected", "phase": 3})
         while True:
             await asyncio.sleep(30)
             await websocket.send_json({"type": "ping"})
