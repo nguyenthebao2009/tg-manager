@@ -130,6 +130,12 @@ async def update_profile(
     return {"status": "updated"}
 
 
+async def update_username(client: TelegramClient, username: str) -> dict[str, Any]:
+    clean = username.strip().lstrip("@")
+    await client(functions.account.UpdateUsernameRequest(username=clean))
+    return {"status": "updated", "username": clean}
+
+
 async def update_profile_photo(
     client: TelegramClient, data: bytes, filename: str = "avatar.jpg"
 ) -> dict[str, Any]:

@@ -898,6 +898,27 @@ async def api_update_profile(
     return await tg_admin.update_profile(client, payload.first_name, payload.last_name, payload.about)
 
 
+class UsernamePayload(BaseModel):
+    username: str
+
+
+@app.post("/api/accounts/{account_id}/settings/username")
+async def api_update_username(
+    account_id: int,
+    payload: UsernamePayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_admin.update_username(client, payload.username)
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Không thể đổi username: {exc.__class__.__name__}") from exc
+
+
 @app.post("/api/accounts/{account_id}/settings/photo")
 async def api_update_photo(
     account_id: int,

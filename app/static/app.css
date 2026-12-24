@@ -547,6 +547,11 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  background-color: var(--bg-start);
+  background-image:
+    radial-gradient(rgba(3, 105, 161, 0.06) 1px, transparent 1px),
+    linear-gradient(160deg, var(--bg-start) 0%, var(--bg-end) 100%);
+  background-size: 18px 18px, 100% 100%;
 }
 
 .tg-bubble {

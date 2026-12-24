@@ -751,8 +751,34 @@
       document.getElementById("pf-first").value = p.first_name || "";
       document.getElementById("pf-last").value = p.last_name || "";
       document.getElementById("pf-about").value = p.about || "";
+      const uEl = document.getElementById("pf-username");
+      if (uEl) uEl.value = p.username || "";
     } catch (_) {}
   }
+
+  document.getElementById("username-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const aid = getActiveId();
+    if (!aid) return;
+    const username = document.getElementById("pf-username").value.trim();
+    try {
+      const res = await apiRequest(`/api/accounts/${aid}/settings/username`, {
+        method: "POST",
+        body: { username },
+      });
+      showAlert(settingsAlert, res.username ? `Đã đổi sang @${res.username}` : "Đã xoá username.", false);
+      loadAccounts();
+    } catch (err) {
+      showAlert(settingsAlert, err.message, true);
+    }
+  });
+
+  msgInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && window.innerWidth >= 768) {
+      e.preventDefault();
+      document.getElementById("send-message-form")?.requestSubmit();
+    }
+  });
 
   document.getElementById("profile-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
