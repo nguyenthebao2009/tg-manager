@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>Bảng điều khiển — Quản lý Telegram</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-title">
+        <span class="brand-badge" style="width: 34px; height: 34px; font-size: 14px; border-radius: 10px;">TG</span>
+        <span>Quản lý Telegram</span>
+      </div>
+      <form method="post" action="/logout" style="margin: 0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn btn-danger" type="submit" style="padding: 8px 12px; font-size: 14px;">Đăng xuất</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card card-wide" style="max-width: none;">
+      <h2>Giai đoạn 1 đã sẵn sàng</h2>
+      <p class="subtitle" style="margin-bottom: 14px;">
+        Khung hệ thống, đăng nhập admin bảo mật, kết nối Supabase PostgreSQL (SSL) và kiểm tra WebSocket đã hoạt động.
+      </p>
+      <div class="status-grid">
+        <div class="stat-box">
+          <div class="stat-label">Trạng thái phiên</div>
+          <div class="stat-value text-success">Đã xác thực</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Kết nối thời gian thực</div>
+          <div id="ws-status" class="stat-value text-warning">Đang kết nối...</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Hết hạn phiên</div>
+          <div class="stat-value" id="session-expiry" data-iso="{{ session_expires_at }}">Đang tải...</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card card-wide" style="max-width: none;">
+      <h2>Lộ trình triển khai</h2>
+      <p class="muted" style="margin: 0; line-height: 1.7;">
+        <strong>Giai đoạn 1:</strong> Khung + đăng nhập + deploy (đang hoàn tất)<br>
+        <strong>Giai đoạn 2:</strong> Tài khoản Telegram (SĐT / OTP / 2FA, chuyển, đăng xuất, xoá)<br>
+        <strong>Giai đoạn 3:</strong> Chat + tin nhắn thời gian thực<br>
+        <strong>Giai đoạn 4:</strong> Nội dung đa phương tiện + danh bạ<br>
+        <strong>Giai đoạn 5:</strong> Nhóm/kênh quản trị + cài đặt tài khoản
+      </p>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
