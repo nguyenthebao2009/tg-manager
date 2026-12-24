@@ -23,34 +23,77 @@
 
   <main class="container">
     <section class="card card-wide" style="max-width: none;">
-      <h2>Giai đoạn 1 đã sẵn sàng</h2>
-      <p class="subtitle" style="margin-bottom: 14px;">
-        Khung hệ thống, đăng nhập admin bảo mật, kết nối Supabase PostgreSQL (SSL) và kiểm tra WebSocket đã hoạt động.
-      </p>
       <div class="status-grid">
         <div class="stat-box">
           <div class="stat-label">Trạng thái phiên</div>
           <div class="stat-value text-success">Đã xác thực</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Kết nối thời gian thực</div>
+          <div class="stat-label">Thời gian thực</div>
           <div id="ws-status" class="stat-value text-warning">Đang kết nối...</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Hết hạn phiên</div>
-          <div class="stat-value" id="session-expiry" data-iso="{{ session_expires_at }}">Đang tải...</div>
+          <div class="stat-label">Đang chọn</div>
+          <div id="active-account-label" class="stat-value">Chưa chọn</div>
         </div>
       </div>
     </section>
 
     <section class="card card-wide" style="max-width: none;">
-      <h2>Lộ trình triển khai</h2>
-      <p class="muted" style="margin: 0; line-height: 1.7;">
-        <strong>Giai đoạn 1:</strong> Khung + đăng nhập + deploy (đang hoàn tất)<br>
-        <strong>Giai đoạn 2:</strong> Tài khoản Telegram (SĐT / OTP / 2FA, chuyển, đăng xuất, xoá)<br>
-        <strong>Giai đoạn 3:</strong> Chat + tin nhắn thời gian thực<br>
-        <strong>Giai đoạn 4:</strong> Nội dung đa phương tiện + danh bạ<br>
-        <strong>Giai đoạn 5:</strong> Nhóm/kênh quản trị + cài đặt tài khoản
+      <h2>Tài khoản Telegram</h2>
+      <div id="accounts-alert" class="alert" hidden role="alert"></div>
+      <div id="accounts-list" class="account-list">
+        <p class="muted" style="margin: 0;">Đang tải danh sách...</p>
+      </div>
+    </section>
+
+    <section class="card card-wide" style="max-width: none;">
+      <h2>Thêm tài khoản mới</h2>
+      <p class="subtitle" style="margin-bottom: 14px;">
+        Session được mã hoá Fernet (HKDF từ SECRET_KEY) trước khi lưu Supabase.
+      </p>
+
+      <div id="login-flow-alert" class="alert" hidden role="alert"></div>
+
+      <!-- Bước 1: Số điện thoại -->
+      <form id="step-phone-form" autocomplete="off">
+        <div class="field">
+          <label for="tg-phone">Số điện thoại (kèm mã quốc gia)</label>
+          <input id="tg-phone" type="tel" placeholder="+84912345678" required>
+        </div>
+        <button class="btn btn-primary btn-full" type="submit" id="btn-send-code">Gửi mã OTP</button>
+      </form>
+
+      <!-- Bước 2: Mã OTP -->
+      <form id="step-code-form" hidden autocomplete="off">
+        <p class="muted" id="code-sent-note" style="margin: 0 0 12px;"></p>
+        <div class="field">
+          <label for="tg-code">Mã OTP Telegram</label>
+          <input id="tg-code" type="text" inputmode="numeric" placeholder="Nhập mã 5 số" required>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" type="submit" id="btn-verify-code" style="flex: 1;">Xác nhận OTP</button>
+          <button class="btn btn-secondary" type="button" id="btn-reset-flow">Huỷ</button>
+        </div>
+      </form>
+
+      <!-- Bước 3: Mật khẩu 2FA -->
+      <form id="step-2fa-form" hidden autocomplete="off">
+        <p class="muted" style="margin: 0 0 12px;">Tài khoản bật xác minh 2 bước (2FA). Vui lòng nhập mật khẩu đám mây.</p>
+        <div class="field">
+          <label for="tg-2fa">Mật khẩu 2FA</label>
+          <input id="tg-2fa" type="password" placeholder="Nhập mật khẩu 2FA" required>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" type="submit" id="btn-verify-2fa" style="flex: 1;">Xác nhận 2FA</button>
+          <button class="btn btn-secondary" type="button" id="btn-reset-2fa">Huỷ</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card card-wide" style="max-width: none;">
+      <p class="muted" style="margin: 0;">
+        Hết hạn phiên admin: <strong id="session-expiry" data-iso="{{ session_expires_at }}">...</strong>
       </p>
     </section>
   </main>

@@ -1,6 +1,10 @@
 (function () {
   "use strict";
 
+  const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+  const csrfToken = csrfMeta ? csrfMeta.content : "";
+  const ACTIVE_KEY = "tgm_active_account_id";
+
   const expiryEl = document.getElementById("session-expiry");
   if (expiryEl && expiryEl.dataset.iso) {
     const dt = new Date(expiryEl.dataset.iso);
@@ -9,43 +13,312 @@
     }
   }
 
+  // WebSocket status
   const wsStatusEl = document.getElementById("ws-status");
-  if (!wsStatusEl) return;
+  if (wsStatusEl) {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${proto}//${window.location.host}/api/ws/status`;
+    let retryDelay = 2000;
 
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${proto}//${window.location.host}/api/ws/status`;
+    function setWsStatus(text, className) {
+      wsStatusEl.textContent = text;
+      wsStatusEl.className = `stat-value ${className}`;
+    }
 
-  let socket = null;
-  let retryDelay = 2000;
-
-  function setStatus(text, className) {
-    wsStatusEl.textContent = text;
-    wsStatusEl.className = `stat-value ${className}`;
+    function connectWs() {
+      setWsStatus("Đang kết nối...", "text-warning");
+      const socket = new WebSocket(wsUrl);
+      socket.onopen = function () {
+        retryDelay = 2000;
+        setWsStatus("Đã kết nối", "text-success");
+      };
+      socket.onclose = function (event) {
+        if (event.code === 1008) {
+          setWsStatus("Bị từ chối", "text-error");
+          return;
+        }
+        setWsStatus("Mất kết nối...", "text-warning");
+        setTimeout(connectWs, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 30000);
+      };
+      socket.onerror = function () {
+        setWsStatus("Lỗi kết nối", "text-error");
+      };
+    }
+    connectWs();
   }
 
-  function connect() {
-    setStatus("Đang kết nối...", "text-warning");
-    socket = new WebSocket(wsUrl);
+  // Helper API
+  async function apiRequest(url, options) {
+    const opts = Object.assign({ method: "GET", headers: {} }, options);
+    opts.headers["X-CSRF-Token"] = csrfToken;
+    if (opts.body && typeof opts.body === "object") {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(opts.body);
+    }
+    const resp = await fetch(url, opts);
+    let data = {};
+    try {
+      data = await resp.json();
+    } catch (_) {}
+    if (!resp.ok) {
+      const msg = data.detail || "Có lỗi xảy ra. Vui lòng thử lại.";
+      throw new Error(msg);
+    }
+    return data;
+  }
 
-    socket.onopen = function () {
-      retryDelay = 2000;
-      setStatus("Đã kết nối", "text-success");
-    };
+  function showAlert(el, message, isError) {
+    if (!el) return;
+    el.textContent = message;
+    el.className = `alert ${isError ? "alert-error" : "alert-success"}`;
+    el.hidden = false;
+  }
 
-    socket.onclose = function (event) {
-      if (event.code === 1008) {
-        setStatus("Bị từ chối", "text-error");
+  function hideAlert(el) {
+    if (el) el.hidden = true;
+  }
+
+  // Accounts list & active account
+  const listEl = document.getElementById("accounts-list");
+  const accountsAlert = document.getElementById("accounts-alert");
+  const activeLabel = document.getElementById("active-account-label");
+
+  function getActiveId() {
+    const val = localStorage.getItem(ACTIVE_KEY);
+    return val ? parseInt(val, 10) : null;
+  }
+
+  function setActiveId(id) {
+    if (id == null) {
+      localStorage.removeItem(ACTIVE_KEY);
+    } else {
+      localStorage.setItem(ACTIVE_KEY, String(id));
+    }
+  }
+
+  function renderAccounts(accounts) {
+    if (!listEl) return;
+    listEl.innerHTML = "";
+
+    if (!accounts.length) {
+      setActiveId(null);
+      if (activeLabel) activeLabel.textContent = "Chưa có";
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.style.margin = "0";
+      p.textContent = "Chưa có tài khoản Telegram nào. Hãy thêm ở biểu mẫu bên dưới.";
+      listEl.appendChild(p);
+      return;
+    }
+
+    let activeId = getActiveId();
+    if (!accounts.some((a) => a.id === activeId)) {
+      activeId = accounts[0].id;
+      setActiveId(activeId);
+    }
+
+    const activeAcc = accounts.find((a) => a.id === activeId);
+    if (activeLabel && activeAcc) {
+      activeLabel.textContent = activeAcc.display_name;
+    }
+
+    accounts.forEach((acc) => {
+      const card = document.createElement("div");
+      card.className = `account-item${acc.id === activeId ? " is-selected" : ""}`;
+
+      const top = document.createElement("div");
+      top.className = "account-top";
+
+      const info = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "account-name";
+      name.textContent = acc.display_name;
+      const meta = document.createElement("div");
+      meta.className = "muted";
+      meta.textContent = `${acc.phone_masked}${acc.username ? " · @" + acc.username : ""}`;
+      info.appendChild(name);
+      info.appendChild(meta);
+
+      const badge = document.createElement("span");
+      badge.className = `badge ${acc.connected ? "badge-ok" : "badge-off"}`;
+      badge.textContent = acc.connected ? "Đang kết nối" : "Đã ngắt";
+
+      top.appendChild(info);
+      top.appendChild(badge);
+      card.appendChild(top);
+
+      const row = document.createElement("div");
+      row.className = "btn-row";
+
+      const btnSelect = document.createElement("button");
+      btnSelect.type = "button";
+      btnSelect.className = `btn btn-sm ${acc.id === activeId ? "btn-primary" : "btn-secondary"}`;
+      btnSelect.textContent = acc.id === activeId ? "Đang chọn" : "Chuyển dùng";
+      btnSelect.disabled = acc.id === activeId;
+      btnSelect.onclick = function () {
+        setActiveId(acc.id);
+        renderAccounts(accounts);
+      };
+
+      const btnLogout = document.createElement("button");
+      btnLogout.type = "button";
+      btnLogout.className = "btn btn-sm btn-secondary";
+      btnLogout.textContent = "Đăng xuất TG";
+      btnLogout.disabled = !acc.is_active;
+      btnLogout.onclick = async function () {
+        if (!confirm(`Đăng xuất Telegram của "${acc.display_name}"?`)) return;
+        hideAlert(accountsAlert);
+        try {
+          await apiRequest(`/api/accounts/${acc.id}/logout`, { method: "POST" });
+          showAlert(accountsAlert, "Đã đăng xuất tài khoản khỏi Telegram.", false);
+          await loadAccounts();
+        } catch (err) {
+          showAlert(accountsAlert, err.message, true);
+        }
+      };
+
+      const btnDelete = document.createElement("button");
+      btnDelete.type = "button";
+      btnDelete.className = "btn btn-sm btn-danger";
+      btnDelete.textContent = "Xoá";
+      btnDelete.onclick = async function () {
+        if (!confirm(`Xoá hẳn "${acc.display_name}" khỏi danh sách?`)) return;
+        hideAlert(accountsAlert);
+        try {
+          await apiRequest(`/api/accounts/${acc.id}`, { method: "DELETE" });
+          showAlert(accountsAlert, "Đã xoá tài khoản khỏi cơ sở dữ liệu.", false);
+          await loadAccounts();
+        } catch (err) {
+          showAlert(accountsAlert, err.message, true);
+        }
+      };
+
+      row.appendChild(btnSelect);
+      row.appendChild(btnLogout);
+      row.appendChild(btnDelete);
+      card.appendChild(row);
+      listEl.appendChild(card);
+    });
+  }
+
+  async function loadAccounts() {
+    if (!listEl) return;
+    try {
+      const data = await apiRequest("/api/accounts");
+      renderAccounts(data.accounts || []);
+    } catch (err) {
+      showAlert(accountsAlert, err.message, true);
+    }
+  }
+
+  // Phone -> OTP -> 2FA flow
+  const phoneForm = document.getElementById("step-phone-form");
+  const codeForm = document.getElementById("step-code-form");
+  const twoFaForm = document.getElementById("step-2fa-form");
+  const flowAlert = document.getElementById("login-flow-alert");
+  const codeNote = document.getElementById("code-sent-note");
+  let currentLoginId = "";
+
+  function resetFlow() {
+    currentLoginId = "";
+    phoneForm.hidden = false;
+    codeForm.hidden = true;
+    twoFaForm.hidden = true;
+    phoneForm.reset();
+    codeForm.reset();
+    twoFaForm.reset();
+  }
+
+  document.getElementById("btn-reset-flow")?.addEventListener("click", () => {
+    hideAlert(flowAlert);
+    resetFlow();
+  });
+  document.getElementById("btn-reset-2fa")?.addEventListener("click", () => {
+    hideAlert(flowAlert);
+    resetFlow();
+  });
+
+  phoneForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    hideAlert(flowAlert);
+    const phone = document.getElementById("tg-phone").value.trim();
+    const btn = document.getElementById("btn-send-code");
+    btn.disabled = true;
+    btn.textContent = "Đang gửi...";
+    try {
+      const data = await apiRequest("/api/accounts/send-code", {
+        method: "POST",
+        body: { phone },
+      });
+      currentLoginId = data.login_id;
+      if (codeNote) {
+        codeNote.textContent = `Đã gửi mã OTP tới ${data.phone_masked}. Kiểm tra ứng dụng Telegram.`;
+      }
+      phoneForm.hidden = true;
+      codeForm.hidden = false;
+      document.getElementById("tg-code").focus();
+    } catch (err) {
+      showAlert(flowAlert, err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Gửi mã OTP";
+    }
+  });
+
+  codeForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    hideAlert(flowAlert);
+    const code = document.getElementById("tg-code").value.trim();
+    const btn = document.getElementById("btn-verify-code");
+    btn.disabled = true;
+    btn.textContent = "Đang kiểm tra...";
+    try {
+      const data = await apiRequest("/api/accounts/verify-code", {
+        method: "POST",
+        body: { login_id: currentLoginId, code },
+      });
+      if (data.status === "needs_2fa") {
+        codeForm.hidden = true;
+        twoFaForm.hidden = false;
+        document.getElementById("tg-2fa").focus();
         return;
       }
-      setStatus("Mất kết nối, thử lại...", "text-warning");
-      setTimeout(connect, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, 30000);
-    };
+      setActiveId(data.account.id);
+      resetFlow();
+      showAlert(flowAlert, `Đã thêm tài khoản ${data.account.display_name}!`, false);
+      await loadAccounts();
+    } catch (err) {
+      showAlert(flowAlert, err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Xác nhận OTP";
+    }
+  });
 
-    socket.onerror = function () {
-      setStatus("Lỗi kết nối", "text-error");
-    };
-  }
+  twoFaForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    hideAlert(flowAlert);
+    const password = document.getElementById("tg-2fa").value;
+    const btn = document.getElementById("btn-verify-2fa");
+    btn.disabled = true;
+    btn.textContent = "Đang xác minh...";
+    try {
+      const data = await apiRequest("/api/accounts/verify-2fa", {
+        method: "POST",
+        body: { login_id: currentLoginId, password },
+      });
+      setActiveId(data.account.id);
+      resetFlow();
+      showAlert(flowAlert, `Đã thêm tài khoản ${data.account.display_name}!`, false);
+      await loadAccounts();
+    } catch (err) {
+      showAlert(flowAlert, err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Xác nhận 2FA";
+    }
+  });
 
-  connect();
+  loadAccounts();
 })();

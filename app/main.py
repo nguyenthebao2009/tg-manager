@@ -36,9 +36,12 @@ from app.auth import (
     set_session_cookie,
     verify_csrf,
 )
+from pydantic import BaseModel
+
 from app.config import Settings, load_settings
 from app.db import Database
 from app.security import constant_time_equals, derive_fernet, verify_plain_password
+from app.tg_manager import TelegramManager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -61,13 +64,19 @@ async def lifespan(app: FastAPI):
     await db.init_schema(str(BASE_DIR.parent / "sql" / "001_init.sql"))
     await cleanup_expired_sessions(db.require_pool())
 
+    fernet = derive_fernet(settings.secret_key)
+    tg = TelegramManager(settings.api_id, settings.api_hash, fernet)
+    await tg.connect_all_saved(db.require_pool())
+
     app.state.settings = settings
     app.state.db = db
-    app.state.fernet = derive_fernet(settings.secret_key)
+    app.state.fernet = fernet
+    app.state.tg = tg
     logger.info("Ứng dụng Telegram Account Manager đã khởi động.")
     try:
         yield
     finally:
+        await tg.disconnect_all()
         await db.close()
         logger.info("Ứng dụng đã dừng gọn gàng.")
 
@@ -266,6 +275,110 @@ async def api_me(session: AdminSession = Depends(require_session)):
     }
 
 
+class SendCodePayload(BaseModel):
+    phone: str
+
+
+class VerifyCodePayload(BaseModel):
+    login_id: str
+    code: str
+
+
+class Verify2FAPayload(BaseModel):
+    login_id: str
+    password: str
+
+
+def _get_tg(request: Request) -> TelegramManager:
+    return request.app.state.tg
+
+
+def _require_csrf_header(request: Request, session: AdminSession) -> None:
+    verify_csrf(session, request.headers.get("x-csrf-token", ""))
+
+
+@app.get("/api/accounts")
+async def api_list_accounts(
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    pool = get_db(request).require_pool()
+    accounts = await _get_tg(request).list_accounts(pool)
+    return {"accounts": accounts}
+
+
+@app.post("/api/accounts/send-code")
+async def api_send_code(
+    request: Request,
+    payload: SendCodePayload,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    try:
+        return await _get_tg(request).start_login(payload.phone)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+@app.post("/api/accounts/verify-code")
+async def api_verify_code(
+    request: Request,
+    payload: VerifyCodePayload,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    pool = get_db(request).require_pool()
+    try:
+        return await _get_tg(request).verify_code(pool, payload.login_id, payload.code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+@app.post("/api/accounts/verify-2fa")
+async def api_verify_2fa(
+    request: Request,
+    payload: Verify2FAPayload,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    pool = get_db(request).require_pool()
+    try:
+        return await _get_tg(request).verify_2fa(pool, payload.login_id, payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+@app.post("/api/accounts/{account_id}/logout")
+async def api_logout_account(
+    account_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    pool = get_db(request).require_pool()
+    await _get_tg(request).logout_account(pool, account_id)
+    return {"status": "logged_out", "account_id": account_id}
+
+
+@app.delete("/api/accounts/{account_id}")
+async def api_delete_account(
+    account_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    pool = get_db(request).require_pool()
+    await _get_tg(request).delete_account(pool, account_id)
+    return {"status": "deleted", "account_id": account_id}
+
+
 @app.websocket("/api/ws/status")
 async def ws_status(websocket: WebSocket):
     settings: Settings = websocket.app.state.settings
@@ -282,7 +395,7 @@ async def ws_status(websocket: WebSocket):
 
     await websocket.accept()
     try:
-        await websocket.send_json({"type": "connected", "phase": 1})
+        await websocket.send_json({"type": "connected", "phase": 2})
         while True:
             await asyncio.sleep(30)
             await websocket.send_json({"type": "ping"})

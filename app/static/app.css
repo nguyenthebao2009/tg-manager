@@ -287,3 +287,69 @@ textarea:focus {
   color: var(--text-muted);
   font-size: 13px;
 }
+
+.btn-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.account-item {
+  border: 1.5px solid var(--table-border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.account-item.is-selected {
+  background: var(--hover-bg);
+  border-color: var(--accent);
+}
+
+.account-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.account-name {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.badge-ok {
+  background: #f0fdf4;
+  color: var(--success);
+  border: 1px solid #86efac;
+}
+
+.badge-off {
+  background: #fffbeb;
+  color: var(--warning);
+  border: 1px solid #fcd34d;
+}
+
+.btn-sm {
+  padding: 7px 11px;
+  font-size: 13px;
+}
+
