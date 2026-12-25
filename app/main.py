@@ -491,8 +491,8 @@ async def api_list_folders(
     client = _require_client(request, account_id)
     try:
         return {"folders": await tg_chat.list_folders(client)}
-    except RuntimeError as exc:
-        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
 @app.post("/api/accounts/{account_id}/dialogs/{chat_id}/archive")
@@ -923,7 +923,10 @@ async def api_get_profile(
 ):
     del session
     client = _require_client(request, account_id)
-    return await tg_admin.get_profile(client)
+    try:
+        return await tg_admin.get_profile(client)
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
 @app.post("/api/accounts/{account_id}/settings/profile")
@@ -935,7 +938,10 @@ async def api_update_profile(
 ):
     _require_csrf_header(request, session)
     client = _require_client(request, account_id)
-    return await tg_admin.update_profile(client, payload.first_name, payload.last_name, payload.about)
+    try:
+        return await tg_admin.update_profile(client, payload.first_name, payload.last_name, payload.about)
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
 class UsernamePayload(BaseModel):
@@ -975,6 +981,8 @@ async def api_update_photo(
         return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
 @app.get("/api/accounts/{account_id}/dialogs/{chat_id}/avatar")
@@ -1033,7 +1041,10 @@ async def api_list_sessions(
 ):
     del session
     client = _require_client(request, account_id)
-    return {"sessions": await tg_admin.list_authorizations(client)}
+    try:
+        return {"sessions": await tg_admin.list_authorizations(client)}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
 @app.delete("/api/accounts/{account_id}/settings/sessions/{auth_hash}")
@@ -1049,6 +1060,8 @@ async def api_reset_session(
         return await tg_admin.reset_authorization(client, int(auth_hash))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Mã phiên không hợp lệ.") from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
 @app.get("/api/accounts/{account_id}/contacts")
@@ -1381,6 +1394,137 @@ async def api_message_thumb(
         media_type="image/jpeg",
         headers={"Cache-Control": "private, max-age=600"},
     )
+
+
+class EditScheduledPayload(BaseModel):
+    text: str
+    schedule_iso: str | None = None
+
+
+class VotePollPayload(BaseModel):
+    options: list[str]
+
+
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/scheduled")
+async def api_list_scheduled(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        return {"messages": await tg_chat.list_scheduled_messages(client, chat_id)}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.patch("/api/accounts/{account_id}/dialogs/{chat_id}/scheduled/{msg_id}")
+async def api_edit_scheduled(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    payload: EditScheduledPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.edit_scheduled_message(client, chat_id, msg_id, payload.text, payload.schedule_iso)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.delete("/api/accounts/{account_id}/dialogs/{chat_id}/scheduled/{msg_id}")
+async def api_delete_scheduled(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.delete_scheduled_messages(client, chat_id, [msg_id])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/scheduled/{msg_id}/send-now")
+async def api_send_scheduled_now(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.send_scheduled_messages_now(client, chat_id, [msg_id])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/pinned")
+async def api_list_pinned(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    limit: int = 50,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        return {"messages": await tg_chat.list_pinned_messages(client, chat_id, limit=limit)}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/unpin-all")
+async def api_unpin_all(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.unpin_all_messages(client, chat_id)
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/vote")
+async def api_vote_poll(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    payload: VotePollPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.vote_poll(client, chat_id, msg_id, payload.options)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Không thể bỏ phiếu: {exc.__class__.__name__}") from exc
 
 
 @app.websocket("/api/ws/status")

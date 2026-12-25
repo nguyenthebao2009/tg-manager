@@ -138,6 +138,8 @@
                 <div class="tg-dropdown" id="chat-dropdown" hidden>
                   <button type="button" class="tg-dropdown-item" id="btn-mute-chat"><svg class="ico"><use href="#ic-mute"/></svg> Tắt thông báo</button>
                   <button type="button" class="tg-dropdown-item" id="btn-search-chat"><svg class="ico"><use href="#ic-search"/></svg> Tìm kiếm</button>
+                  <button type="button" class="tg-dropdown-item" id="btn-open-scheduled"><svg class="ico"><use href="#ic-chat"/></svg> Tin nhắn đã lên lịch</button>
+                  <button type="button" class="tg-dropdown-item" id="btn-open-pinned-menu"><svg class="ico"><use href="#ic-saved"/></svg> Tin nhắn đã ghim</button>
                   <button type="button" class="tg-dropdown-item" id="btn-mark-read"><svg class="ico"><use href="#ic-check2"/></svg> Đánh dấu đã đọc</button>
                   <button type="button" class="tg-dropdown-item" id="btn-archive-chat"><svg class="ico"><use href="#ic-folder"/></svg> Lưu trữ</button>
                   <button type="button" class="tg-dropdown-item" id="btn-report-chat"><svg class="ico"><use href="#ic-report"/></svg> Báo cáo</button>
@@ -151,13 +153,16 @@
               <input id="chat-search-input" class="tg-search" type="text" placeholder="Tìm trong hội thoại này...">
             </div>
 
-            <button type="button" id="pinned-banner" class="tg-pinned-banner" hidden>
-              <span class="tg-pinned-ico">📌</span>
-              <span class="tg-pinned-body">
-                <span class="tg-pinned-label">Tin nhắn đã ghim</span>
-                <span class="tg-pinned-text" id="pinned-banner-text"></span>
-              </span>
-            </button>
+            <div id="pinned-banner-wrap" class="tg-pinned-bar-wrap" hidden>
+              <button type="button" id="pinned-banner" class="tg-pinned-banner">
+                <span class="tg-pinned-ico">📌</span>
+                <span class="tg-pinned-body">
+                  <span class="tg-pinned-label" id="pinned-banner-label">Tin nhắn đã ghim</span>
+                  <span class="tg-pinned-text" id="pinned-banner-text"></span>
+                </span>
+              </button>
+              <button type="button" id="btn-open-pinned-list" class="tg-pinned-list-btn" title="Xem tất cả tin đã ghim">≡</button>
+            </div>
 
             <div id="messages-list" class="tg-messages">
               <div class="tg-empty-chat-pill">Chọn một cuộc trò chuyện để bắt đầu nhắn tin</div>
@@ -516,6 +521,71 @@
         <div class="tg-modal-actions">
           <button type="button" id="btn-sender-modal-close">Đóng</button>
           <button type="button" id="btn-sender-modal-msg">Nhắn tin</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pinned Messages Bottom Sheet -->
+    <div class="tg-sheet-overlay" id="pinned-sheet-overlay" hidden>
+      <div class="tg-bottom-sheet" role="dialog" aria-label="Tin nhắn đã ghim">
+        <div class="tg-sheet-handle"></div>
+        <div class="tg-sheet-header">
+          <div class="tg-sheet-title" id="pinned-sheet-title">Tin nhắn đã ghim</div>
+          <div class="btn-row" style="align-items:center; gap:4px;">
+            <button type="button" class="btn btn-sm btn-danger" id="btn-unpin-all" hidden>Bỏ ghim tất cả</button>
+            <button type="button" class="tg-icon-btn" id="btn-close-pinned-sheet" title="Đóng">✕</button>
+          </div>
+        </div>
+        <div id="pinned-sheet-list" class="tg-sheet-list">
+          <p class="muted" style="padding:14px;margin:0;text-align:center;">Đang tải...</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scheduled Messages Bottom Sheet -->
+    <div class="tg-sheet-overlay" id="scheduled-sheet-overlay" hidden>
+      <div class="tg-bottom-sheet" role="dialog" aria-label="Tin nhắn đã lên lịch">
+        <div class="tg-sheet-handle"></div>
+        <div class="tg-sheet-header">
+          <div class="tg-sheet-title" id="scheduled-sheet-title">Tin nhắn đã lên lịch</div>
+          <div class="btn-row" style="align-items:center; gap:4px;">
+            <button type="button" class="btn btn-sm btn-primary" id="btn-new-scheduled">+ Lên lịch</button>
+            <button type="button" class="tg-icon-btn" id="btn-close-scheduled-sheet" title="Đóng">✕</button>
+          </div>
+        </div>
+        <div id="scheduled-sheet-list" class="tg-sheet-list">
+          <p class="muted" style="padding:14px;margin:0;text-align:center;">Đang tải...</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Schedule Message Modal -->
+    <div class="tg-modal-overlay" id="schedule-modal-overlay" hidden>
+      <div class="tg-modal" style="text-align:left; max-width:360px;">
+        <h2 style="font-size:16px; text-align:center;" id="schedule-modal-title">Lên lịch gửi tin nhắn</h2>
+        <div class="field" style="margin-top:10px;">
+          <label for="sched-text">Nội dung</label>
+          <textarea id="sched-text" rows="3" placeholder="Nhập nội dung tin nhắn..."></textarea>
+        </div>
+        <div class="field" style="margin-bottom:14px;">
+          <label for="sched-dt">Thời gian gửi (giờ máy bạn)</label>
+          <input id="sched-dt" type="datetime-local" style="width:100%; padding:10px 12px; border-radius:10px; border:none; background:var(--input-bg);">
+        </div>
+        <div class="tg-modal-actions">
+          <button type="button" id="btn-sched-cancel">Huỷ</button>
+          <button type="button" id="btn-sched-save">Lưu lịch</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reusable Confirm Modal (bulk/destructive actions) -->
+    <div class="tg-modal-overlay" id="confirm-modal-overlay" hidden style="z-index:260;">
+      <div class="tg-modal" role="dialog" aria-modal="true">
+        <h2 style="font-size:16px;" id="confirm-modal-title">Xác nhận</h2>
+        <p id="confirm-modal-text"></p>
+        <div class="tg-modal-actions">
+          <button type="button" id="btn-confirm-cancel">Huỷ</button>
+          <button type="button" class="is-danger" id="btn-confirm-ok">Xác nhận</button>
         </div>
       </div>
     </div>

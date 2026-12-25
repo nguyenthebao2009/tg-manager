@@ -159,6 +159,8 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         if not forwarded_from:
             forwarded_from = "nguồn ẩn"
 
+    poll_out = _serialize_poll(msg)
+
     return {
         "id": int(msg.id),
         "chat_id": int(msg.chat_id) if msg.chat_id is not None else 0,
@@ -179,6 +181,58 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         "keyboard": keyboard,
         "keyboard_remove": keyboard_remove,
         "inline_keyboard": inline_keyboard,
+        "poll": poll_out,
+    }
+
+
+def _text_of(val: Any) -> str:
+    if val is None:
+        return ""
+    return str(getattr(val, "text", val) or "")
+
+
+def _serialize_poll(msg: Any) -> dict[str, Any] | None:
+    media = getattr(msg, "media", None)
+    if not isinstance(media, types.MessageMediaPoll):
+        return None
+    poll = getattr(media, "poll", None)
+    if poll is None:
+        return None
+    results = getattr(media, "results", None)
+    total_voters = int(getattr(results, "total_voters", 0) or 0) if results is not None else 0
+    voter_map: dict[bytes, Any] = {}
+    for rv in (getattr(results, "results", None) or []):
+        opt_bytes = bytes(getattr(rv, "option", b"") or b"")
+        voter_map[opt_bytes] = rv
+    has_voted = any(bool(getattr(rv, "chosen", False)) for rv in voter_map.values())
+    closed = bool(getattr(poll, "closed", False))
+    show_results = has_voted or closed
+    options_out: list[dict[str, Any]] = []
+    for ans in getattr(poll, "answers", None) or []:
+        opt_bytes = bytes(getattr(ans, "option", b"") or b"")
+        rv = voter_map.get(opt_bytes)
+        voters = int(getattr(rv, "voters", 0) or 0) if rv is not None else 0
+        percent = int(round((voters * 100.0) / total_voters)) if total_voters > 0 else 0
+        options_out.append({
+            "text": _text_of(getattr(ans, "text", "")),
+            "option_b64": base64.b64encode(opt_bytes).decode("ascii"),
+            "voters": voters,
+            "percent": percent,
+            "chosen": bool(getattr(rv, "chosen", False)) if rv is not None else False,
+            "correct": bool(getattr(rv, "correct", False)) if rv is not None else False,
+        })
+    return {
+        "id": int(getattr(poll, "id", 0) or 0),
+        "question": _text_of(getattr(poll, "question", "")),
+        "closed": closed,
+        "public_voters": bool(getattr(poll, "public_voters", False)),
+        "multiple_choice": bool(getattr(poll, "multiple_choice", False)),
+        "quiz": bool(getattr(poll, "quiz", False)),
+        "total_voters": total_voters,
+        "has_voted": has_voted,
+        "show_results": show_results,
+        "solution": str(getattr(results, "solution", "") or "") if results is not None else "",
+        "options": options_out,
     }
 
 
@@ -228,6 +282,7 @@ async def list_dialogs(
         username = getattr(ent, "username", "") or ""
         members = getattr(ent, "participants_count", None)
         is_bot = bool(getattr(ent, "bot", False))
+        is_contact = bool(getattr(ent, "contact", False))
 
         items.append(
             {
@@ -237,6 +292,7 @@ async def list_dialogs(
                 "username": username,
                 "members_count": int(members) if isinstance(members, int) else None,
                 "is_bot": is_bot,
+                "is_contact": is_contact,
                 "unread_count": int(d.unread_count or 0),
                 "pinned": bool(getattr(d, "pinned", False)),
                 "archived": bool(d.archived),
@@ -248,20 +304,47 @@ async def list_dialogs(
     return items
 
 
+def _peer_id_list(peers: Any) -> list[int]:
+    out: list[int] = []
+    for p in peers or []:
+        try:
+            out.append(int(utils.get_peer_id(p)))
+        except Exception:
+            continue
+    return out
+
+
 async def list_folders(client: TelegramClient) -> list[dict[str, Any]]:
-    """Lấy danh sách thư mục chat (Dialog Filters)."""
+    """Lấy danh sách thư mục chat (Dialog Filters) kèm đầy đủ quy tắc lọc."""
     try:
         res = await client(functions.messages.GetDialogFiltersRequest())
-    except FloodWaitError as exc:
-        raise RuntimeError(f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except FloodWaitError:
+        raise
     filters = getattr(res, "filters", res) if res is not None else []
     out: list[dict[str, Any]] = []
     for f in filters:
+        if not isinstance(f, types.DialogFilter):
+            continue
         fid = getattr(f, "id", None)
         title = getattr(f, "title", None)
-        if fid is not None and title:
-            title_text = getattr(title, "text", str(title))
-            out.append({"id": int(fid), "title": str(title_text)})
+        if fid is None or not title:
+            continue
+        out.append({
+            "id": int(fid),
+            "title": _text_of(title),
+            "emoticon": str(getattr(f, "emoticon", "") or ""),
+            "contacts": bool(getattr(f, "contacts", False)),
+            "non_contacts": bool(getattr(f, "non_contacts", False)),
+            "groups": bool(getattr(f, "groups", False)),
+            "broadcasts": bool(getattr(f, "broadcasts", False)),
+            "bots": bool(getattr(f, "bots", False)),
+            "exclude_muted": bool(getattr(f, "exclude_muted", False)),
+            "exclude_read": bool(getattr(f, "exclude_read", False)),
+            "exclude_archived": bool(getattr(f, "exclude_archived", False)),
+            "pinned_peer_ids": _peer_id_list(getattr(f, "pinned_peers", [])),
+            "include_peer_ids": _peer_id_list(getattr(f, "include_peers", [])),
+            "exclude_peer_ids": _peer_id_list(getattr(f, "exclude_peers", [])),
+        })
     return out
 
 
@@ -832,6 +915,98 @@ async def search_channel_posts(
         except Exception as exc:
             logger.debug("SearchPostsRequest thất bại, fallback SearchGlobalRequest: %s", exc.__class__.__name__)
     return await search_global_messages(client, q, limit=safe_limit, broadcasts_only=True)
+
+
+async def list_scheduled_messages(client: TelegramClient, chat_id: int) -> list[dict[str, Any]]:
+    peer = await _resolve_peer(client, chat_id)
+    res = await client(functions.messages.GetScheduledHistoryRequest(peer=peer, hash=0))
+    msgs = [m for m in (getattr(res, "messages", None) or []) if isinstance(m, types.Message)]
+    out = [_serialize_message(m) for m in msgs]
+    out.sort(key=lambda it: it.get("date") or "")
+    return out
+
+
+async def edit_scheduled_message(
+    client: TelegramClient,
+    chat_id: int,
+    msg_id: int,
+    text: str,
+    schedule_iso: str | None = None,
+) -> dict[str, Any]:
+    body = text.strip()
+    if not body:
+        raise ValueError("Nội dung tin nhắn không được để trống.")
+    peer = await _resolve_peer(client, chat_id)
+    schedule_dt = None
+    if schedule_iso:
+        schedule_dt = datetime.fromisoformat(schedule_iso.replace("Z", "+00:00"))
+        if schedule_dt.tzinfo is None:
+            schedule_dt = schedule_dt.replace(tzinfo=timezone.utc)
+    await client(
+        functions.messages.EditMessageRequest(
+            peer=peer,
+            id=msg_id,
+            message=body,
+            schedule_date=schedule_dt,
+        )
+    )
+    return {"status": "updated", "id": msg_id}
+
+
+async def delete_scheduled_messages(
+    client: TelegramClient, chat_id: int, msg_ids: list[int]
+) -> dict[str, Any]:
+    peer = await _resolve_peer(client, chat_id)
+    clean_ids = [int(i) for i in msg_ids if int(i) > 0]
+    if not clean_ids:
+        raise ValueError("Chưa chọn tin nhắn đã lên lịch.")
+    await client(functions.messages.DeleteScheduledMessagesRequest(peer=peer, id=clean_ids))
+    return {"status": "deleted", "ids": clean_ids}
+
+
+async def send_scheduled_messages_now(
+    client: TelegramClient, chat_id: int, msg_ids: list[int]
+) -> dict[str, Any]:
+    peer = await _resolve_peer(client, chat_id)
+    clean_ids = [int(i) for i in msg_ids if int(i) > 0]
+    if not clean_ids:
+        raise ValueError("Chưa chọn tin nhắn đã lên lịch.")
+    await client(functions.messages.SendScheduledMessagesRequest(peer=peer, id=clean_ids))
+    return {"status": "sent", "ids": clean_ids}
+
+
+async def list_pinned_messages(
+    client: TelegramClient, chat_id: int, limit: int = 50
+) -> list[dict[str, Any]]:
+    peer = await _resolve_peer(client, chat_id)
+    safe_limit = max(1, min(limit, 80))
+    msgs = await client.get_messages(peer, limit=safe_limit, filter=types.InputMessagesFilterPinned())
+    return [_serialize_message(m) for m in msgs if m is not None]
+
+
+async def unpin_all_messages(client: TelegramClient, chat_id: int) -> dict[str, Any]:
+    peer = await _resolve_peer(client, chat_id)
+    await client(functions.messages.UnpinAllMessagesRequest(peer=peer))
+    return {"status": "unpinned_all"}
+
+
+async def vote_poll(
+    client: TelegramClient, chat_id: int, msg_id: int, options_b64: list[str]
+) -> dict[str, Any]:
+    if not options_b64:
+        raise ValueError("Hãy chọn ít nhất 1 phương án bình chọn.")
+    raw_opts: list[bytes] = []
+    for item in options_b64:
+        try:
+            raw_opts.append(base64.b64decode(item, validate=True))
+        except Exception as exc:
+            raise ValueError("Phương án bình chọn không hợp lệ.") from exc
+    peer = await _resolve_peer(client, chat_id)
+    await client(functions.messages.SendVoteRequest(peer=peer, msg_id=msg_id, options=raw_opts))
+    refreshed = await client.get_messages(peer, ids=msg_id)
+    if refreshed is None:
+        return {"status": "voted", "poll": None}
+    return {"status": "voted", "poll": _serialize_poll(refreshed)}
 
 
 

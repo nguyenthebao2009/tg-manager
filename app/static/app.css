@@ -486,14 +486,24 @@ mark.tg-search-match, .tg-search-match {
   align-self: flex-end; background: var(--tg-green-out);
   border-radius: 16px 16px 4px 16px;
 }
+.tg-pinned-bar-wrap {
+  display: flex; align-items: stretch; border-bottom: 1px solid var(--divider);
+  border-left: 3px solid var(--tg-blue); background: var(--header-bg); flex-shrink: 0;
+}
+.tg-pinned-bar-wrap[hidden] { display: none; }
 .tg-pinned-banner {
-  width: 100%; border: none; border-bottom: 1px solid var(--divider);
-  border-left: 3px solid var(--tg-blue); background: var(--header-bg);
-  padding: 7px 12px; display: flex; align-items: center; gap: 9px;
-  text-align: left; cursor: pointer; flex-shrink: 0;
+  flex: 1; min-width: 0; border: none; background: transparent;
+  padding: 7px 8px 7px 12px; display: flex; align-items: center; gap: 9px;
+  text-align: left; cursor: pointer;
 }
 .tg-pinned-banner[hidden] { display: none; }
 .tg-pinned-banner:hover { background: rgba(64, 167, 227, 0.06); }
+.tg-pinned-list-btn {
+  width: 40px; border: none; border-left: 1px solid var(--divider);
+  background: transparent; color: var(--text-muted); font-size: 18px;
+  cursor: pointer; flex-shrink: 0;
+}
+.tg-pinned-list-btn:hover { background: rgba(64, 167, 227, 0.08); color: var(--tg-blue); }
 .tg-pinned-ico { font-size: 14px; flex-shrink: 0; }
 .tg-pinned-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .tg-pinned-label { font-size: 11.5px; font-weight: 700; color: var(--tg-blue); }
@@ -501,6 +511,50 @@ mark.tg-search-match, .tg-search-match {
   font-size: 12.5px; color: var(--text-muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+
+/* Poll card inside message bubble */
+.tg-poll-card { min-width: 220px; max-width: 310px; padding: 2px 0; }
+.tg-poll-q { font-size: 14.5px; font-weight: 700; margin-bottom: 2px; }
+.tg-poll-sub { font-size: 11.5px; color: var(--text-muted); margin-bottom: 8px; }
+.tg-poll-opts { display: flex; flex-direction: column; gap: 6px; }
+.tg-poll-opt {
+  position: relative; width: 100%; border: 1px solid var(--divider);
+  border-radius: 10px; background: rgba(64, 167, 227, 0.04);
+  padding: 8px 10px; text-align: left; cursor: pointer; overflow: hidden;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 13.5px;
+}
+.tg-poll-opt:hover:not(:disabled) { border-color: var(--tg-blue); }
+.tg-poll-opt.is-picked { border-color: var(--tg-blue); background: rgba(64, 167, 227, 0.12); }
+.tg-poll-opt.is-correct { border-color: var(--success); }
+.tg-poll-bar {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  background: rgba(64, 167, 227, 0.22); pointer-events: none; transition: width 0.25s ease;
+}
+.tg-poll-opt.is-correct .tg-poll-bar { background: rgba(76, 175, 80, 0.25); }
+.tg-poll-opt-label { position: relative; z-index: 1; flex: 1; min-width: 0; word-break: break-word; }
+.tg-poll-opt-pct { position: relative; z-index: 1; font-size: 12px; font-weight: 700; color: var(--tg-blue-dark); flex-shrink: 0; }
+[data-theme="dark"] .tg-poll-opt-pct { color: var(--tg-blue); }
+.tg-poll-solution {
+  margin-top: 8px; padding: 6px 8px; border-radius: 8px;
+  background: rgba(76, 175, 80, 0.12); font-size: 12px; color: var(--text);
+}
+.tg-poll-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 8px; font-size: 11.5px; color: var(--text-muted);
+}
+
+/* Generic sheet list item with actions (pinned / scheduled / members / join reqs) */
+.tg-sheet-item {
+  padding: 11px 14px; border-bottom: 1px solid var(--divider);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.tg-sheet-item:last-child { border-bottom: none; }
+.tg-sheet-item-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.tg-sheet-item-main { flex: 1; min-width: 0; cursor: pointer; }
+.tg-sheet-item-title { font-size: 14px; font-weight: 600; word-break: break-word; }
+.tg-sheet-item-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; word-break: break-word; }
+.tg-sheet-item-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .tg-reply-quote {
   border-left: 3px solid var(--tg-blue); background: rgba(64, 167, 227, 0.09);

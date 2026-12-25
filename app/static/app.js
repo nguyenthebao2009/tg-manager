@@ -655,16 +655,44 @@
   let currentDialog = null;
   let replyToMsgId = null;
 
+  let activeFolder = null;
+  let loadedFolders = [];
+
+  function dialogMatchesFolder(d, f) {
+    if (!f) return true;
+    const pinned = f.pinned_peer_ids || [];
+    const included = f.include_peer_ids || [];
+    const excluded = f.exclude_peer_ids || [];
+    if (pinned.includes(d.id) || included.includes(d.id)) return true;
+    if (excluded.includes(d.id)) return false;
+    if (f.exclude_muted && d.muted) return false;
+    if (f.exclude_read && !d.unread_count) return false;
+    if (f.exclude_archived && d.archived) return false;
+    const hasCategory = f.contacts || f.non_contacts || f.groups || f.broadcasts || f.bots;
+    if (!hasCategory) return false;
+    if (d.type === "channel") return Boolean(f.broadcasts);
+    if (d.type === "group") return Boolean(f.groups);
+    if (d.is_bot) return Boolean(f.bots);
+    if (d.is_contact) return Boolean(f.contacts);
+    return Boolean(f.non_contacts);
+  }
+
+  function setActiveFolderPill(activeEl) {
+    foldersBarEl?.querySelectorAll(".tg-folder-pill").forEach((el) => {
+      el.classList.toggle("active", el === activeEl);
+    });
+  }
+
   pillInbox?.addEventListener("click", () => {
     showArchived = false;
-    pillInbox.classList.add("active");
-    pillArchived?.classList.remove("active");
+    activeFolder = null;
+    setActiveFolderPill(pillInbox);
     loadDialogs();
   });
   pillArchived?.addEventListener("click", () => {
     showArchived = true;
-    pillArchived.classList.add("active");
-    pillInbox?.classList.remove("active");
+    activeFolder = null;
+    setActiveFolderPill(pillArchived);
     loadDialogs();
   });
   document.getElementById("btn-back-dialogs")?.addEventListener("click", () => {
@@ -695,11 +723,18 @@
     foldersBarEl.querySelectorAll(".js-dyn-folder").forEach((el) => el.remove());
     try {
       const data = await apiRequest(`/api/accounts/${aid}/folders`);
-      (data.folders || []).forEach((f) => {
+      loadedFolders = data.folders || [];
+      loadedFolders.forEach((f) => {
         const p = document.createElement("button");
         p.type = "button";
-        p.className = "tg-folder-pill js-dyn-folder";
-        p.textContent = f.title;
+        p.className = `tg-folder-pill js-dyn-folder${activeFolder && activeFolder.id === f.id ? " active" : ""}`;
+        p.textContent = f.emoticon ? `${f.emoticon} ${f.title}` : f.title;
+        p.onclick = () => {
+          activeFolder = f;
+          showArchived = false;
+          setActiveFolderPill(p);
+          loadDialogs(true);
+        };
         foldersBarEl.appendChild(p);
       });
     } catch (_) {}
@@ -1294,17 +1329,20 @@
     }
 
     dialogsListEl.innerHTML = "";
-    const filteredList = activeSearchTab === "channel" && inSearch
-      ? cachedDialogs.filter((d) => d.type === "channel")
-      : cachedDialogs;
+    let filteredList = cachedDialogs;
+    if (activeSearchTab === "channel" && inSearch) {
+      filteredList = cachedDialogs.filter((d) => d.type === "channel");
+    } else if (!inSearch && activeFolder) {
+      filteredList = cachedDialogs.filter((d) => dialogMatchesFolder(d, activeFolder));
+    }
     if (!filteredList.length) {
-      dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Không có hội thoại nào.</p>';
+      dialogsListEl.innerHTML = `<p class="muted" style="padding:14px;margin:0;">${activeFolder ? "Không có hội thoại trong thư mục này." : "Không có hội thoại nào."}</p>`;
       return;
     }
     filteredList.forEach((d) => dialogsListEl.appendChild(renderDialogRow(aid, d, "", false)));
   }
 
-  async function loadDialogs() {
+  async function loadDialogs(forFolder) {
     const aid = getActiveId();
     if (!dialogsListEl) return;
     hideAlert(chatAlert);
@@ -1314,7 +1352,8 @@
       return;
     }
     try {
-      const data = await apiRequest(`/api/accounts/${aid}/dialogs?archived=${showArchived}&limit=40`);
+      const lim = forFolder || activeFolder ? 100 : 40;
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs?archived=${showArchived}&limit=${lim}`);
       cachedDialogs = data.dialogs || [];
       updateSearchUI();
     } catch (err) {
@@ -1331,8 +1370,8 @@
     if (botCmdPopup) botCmdPopup.hidden = true;
     const btnBotMenuEl = document.getElementById("btn-bot-menu");
     if (btnBotMenuEl) btnBotMenuEl.hidden = true;
-    const pinnedBannerEl = document.getElementById("pinned-banner");
-    if (pinnedBannerEl) pinnedBannerEl.hidden = true;
+    const pinnedBannerWrapEl = document.getElementById("pinned-banner-wrap");
+    if (pinnedBannerWrapEl) pinnedBannerWrapEl.hidden = true;
     const botMenuOverlayEl = document.getElementById("bot-menu-overlay");
     if (botMenuOverlayEl) botMenuOverlayEl.hidden = true;
     botCommandsCache = [];
@@ -1355,9 +1394,49 @@
     await loadMessages("", focusMsgId || 0);
   }
 
+  // ===== REUSABLE CONFIRM MODAL (bulk/destructive actions) =====
+  const confirmOverlay = document.getElementById("confirm-modal-overlay");
+  const confirmTitleEl = document.getElementById("confirm-modal-title");
+  const confirmTextEl = document.getElementById("confirm-modal-text");
+  const btnConfirmOk = document.getElementById("btn-confirm-ok");
+  const btnConfirmCancel = document.getElementById("btn-confirm-cancel");
+  let confirmResolver = null;
+
+  function showConfirmModal(opts) {
+    return new Promise((resolve) => {
+      if (!confirmOverlay) return resolve(window.confirm(opts.text || opts.title || "Xác nhận?"));
+      confirmResolver = resolve;
+      if (confirmTitleEl) confirmTitleEl.textContent = opts.title || "Xác nhận";
+      if (confirmTextEl) confirmTextEl.textContent = opts.text || "";
+      if (btnConfirmOk) {
+        btnConfirmOk.textContent = opts.okText || "Xác nhận";
+        btnConfirmOk.className = opts.danger === false ? "" : "is-danger";
+      }
+      confirmOverlay.hidden = false;
+    });
+  }
+  function closeConfirmModal(result) {
+    if (confirmOverlay) confirmOverlay.hidden = true;
+    const fn = confirmResolver;
+    confirmResolver = null;
+    if (fn) fn(Boolean(result));
+  }
+  btnConfirmOk?.addEventListener("click", () => closeConfirmModal(true));
+  btnConfirmCancel?.addEventListener("click", () => closeConfirmModal(false));
+  confirmOverlay?.addEventListener("click", (e) => {
+    if (e.target === confirmOverlay) closeConfirmModal(false);
+  });
+
+  // ===== MULTI-PIN BANNER & BOTTOM SHEET =====
+  const pinnedBannerWrap = document.getElementById("pinned-banner-wrap");
   const pinnedBanner = document.getElementById("pinned-banner");
+  const pinnedBannerLabel = document.getElementById("pinned-banner-label");
   const pinnedBannerText = document.getElementById("pinned-banner-text");
+  const pinnedSheetOverlay = document.getElementById("pinned-sheet-overlay");
+  const pinnedSheetList = document.getElementById("pinned-sheet-list");
+  const btnUnpinAll = document.getElementById("btn-unpin-all");
   let activePinnedMsgId = null;
+  let activePinnedCount = 0;
 
   function scrollToMessageId(msgId) {
     if (!messagesListEl || !msgId) return;
@@ -1377,26 +1456,363 @@
   });
 
   function updatePinnedBanner(msgs) {
-    if (!pinnedBanner || !pinnedBannerText) return;
-    let latestPinned = null;
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      if (msgs[i].pinned) {
-        latestPinned = msgs[i];
-        break;
-      }
-    }
-    if (!latestPinned) {
+    if (!pinnedBannerWrap || !pinnedBannerText) return;
+    const pinnedMsgs = msgs.filter((m) => m.pinned);
+    if (!pinnedMsgs.length) {
       activePinnedMsgId = null;
-      pinnedBanner.hidden = true;
+      activePinnedCount = 0;
+      pinnedBannerWrap.hidden = true;
       return;
     }
+    const latestPinned = pinnedMsgs[pinnedMsgs.length - 1];
     activePinnedMsgId = latestPinned.id;
-    const preview = (latestPinned.text || latestPinned.media_label || "Tin nhắn đã ghim")
+    activePinnedCount = pinnedMsgs.length;
+    if (pinnedBannerLabel) {
+      pinnedBannerLabel.textContent = pinnedMsgs.length > 1
+        ? `Tin nhắn đã ghim (${pinnedMsgs.length}+ trong đoạn này)`
+        : "Tin nhắn đã ghim";
+    }
+    const preview = (latestPinned.text || latestPinned.media_label || (latestPinned.poll ? `📊 ${latestPinned.poll.question}` : "Tin nhắn đã ghim"))
       .replace(/\s+/g, " ")
       .trim();
     pinnedBannerText.textContent = preview.slice(0, 90);
-    pinnedBanner.hidden = false;
+    pinnedBannerWrap.hidden = false;
   }
+
+  async function openPinnedSheet() {
+    const aid = getActiveId();
+    if (!aid || !currentDialog || !pinnedSheetOverlay || !pinnedSheetList) return;
+    pinnedSheetList.innerHTML = '<p class="muted" style="padding:16px;margin:0;text-align:center;">Đang tải tin đã ghim...</p>';
+    if (btnUnpinAll) btnUnpinAll.hidden = true;
+    pinnedSheetOverlay.hidden = false;
+    try {
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/pinned?limit=50`);
+      const items = data.messages || [];
+      activePinnedCount = items.length;
+      pinnedSheetList.innerHTML = "";
+      if (!items.length) {
+        pinnedSheetList.innerHTML = '<p class="muted" style="padding:16px;margin:0;text-align:center;">Chưa có tin nhắn nào được ghim.</p>';
+        return;
+      }
+      if (btnUnpinAll) btnUnpinAll.hidden = false;
+      items.forEach((m) => {
+        const row = document.createElement("div");
+        row.className = "tg-sheet-item";
+        const top = document.createElement("div");
+        top.className = "tg-sheet-item-top";
+        const main = document.createElement("div");
+        main.className = "tg-sheet-item-main";
+        main.onclick = async () => {
+          pinnedSheetOverlay.hidden = true;
+          await loadMessages("", m.id);
+        };
+        const title = document.createElement("div");
+        title.className = "tg-sheet-item-title";
+        title.textContent = (m.text || m.media_label || (m.poll ? `📊 ${m.poll.question}` : "(trống)")).replace(/\s+/g, " ").slice(0, 140);
+        const sub = document.createElement("div");
+        sub.className = "tg-sheet-item-sub";
+        sub.textContent = `${m.sender_name || (m.out ? "Bạn" : "Tin nhắn")} · #${m.id} · ${shortTime(m.date)}`;
+        main.append(title, sub);
+        const unpinBtn = document.createElement("button");
+        unpinBtn.type = "button";
+        unpinBtn.className = "btn btn-sm btn-secondary";
+        unpinBtn.textContent = "Bỏ ghim";
+        unpinBtn.onclick = async (e) => {
+          e.stopPropagation();
+          try {
+            await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages/${m.id}/pin`, {
+              method: "POST", body: { unpin: true },
+            });
+            await openPinnedSheet();
+            await loadMessages();
+          } catch (err) {
+            showAlert(chatAlert, err.message, true);
+          }
+        };
+        top.append(main, unpinBtn);
+        row.appendChild(top);
+        pinnedSheetList.appendChild(row);
+      });
+    } catch (err) {
+      pinnedSheetList.innerHTML = "";
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.style.cssText = "padding:16px;margin:0;text-align:center;";
+      p.textContent = err.message || "Không tải được tin đã ghim.";
+      pinnedSheetList.appendChild(p);
+    }
+  }
+  document.getElementById("btn-open-pinned-list")?.addEventListener("click", openPinnedSheet);
+  document.getElementById("btn-open-pinned-menu")?.addEventListener("click", openPinnedSheet);
+  document.getElementById("btn-close-pinned-sheet")?.addEventListener("click", () => {
+    if (pinnedSheetOverlay) pinnedSheetOverlay.hidden = true;
+  });
+  pinnedSheetOverlay?.addEventListener("click", (e) => {
+    if (e.target === pinnedSheetOverlay) pinnedSheetOverlay.hidden = true;
+  });
+  btnUnpinAll?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const ok = await showConfirmModal({
+      title: "Bỏ ghim tất cả?",
+      text: `Bạn sắp bỏ ghim toàn bộ ${activePinnedCount || "tất cả"} tin nhắn trong "${currentDialog.title}".`,
+      okText: "Bỏ ghim tất cả",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/unpin-all`, { method: "POST" });
+      if (pinnedSheetOverlay) pinnedSheetOverlay.hidden = true;
+      toast("Đã bỏ ghim tất cả tin nhắn.");
+      await loadMessages();
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+
+  // ===== INTERACTIVE POLL CARD =====
+  function renderPollCard(bubble, aid, chatId, m) {
+    const poll = m.poll;
+    if (!poll) return false;
+    const card = document.createElement("div");
+    card.className = "tg-poll-card";
+    const q = document.createElement("div");
+    q.className = "tg-poll-q";
+    q.textContent = poll.question || "Bình chọn";
+    const sub = document.createElement("div");
+    sub.className = "tg-poll-sub";
+    const tags = [];
+    if (poll.closed) tags.push("Đã đóng");
+    tags.push(poll.public_voters ? "Công khai" : "Ẩn danh");
+    if (poll.quiz) tags.push("Trắc nghiệm");
+    else if (poll.multiple_choice) tags.push("Chọn nhiều");
+    sub.textContent = tags.join(" · ");
+    card.append(q, sub);
+
+    const optsWrap = document.createElement("div");
+    optsWrap.className = "tg-poll-opts";
+    const selected = new Set();
+    let submitBtn = null;
+
+    async function doVote(optionsB64) {
+      try {
+        const res = await apiRequest(`/api/accounts/${aid}/dialogs/${chatId}/messages/${m.id}/vote`, {
+          method: "POST", body: { options: optionsB64 },
+        });
+        if (res && res.poll) m.poll = res.poll;
+        await loadMessages();
+      } catch (err) {
+        showAlert(chatAlert, err.message, true);
+      }
+    }
+
+    (poll.options || []).forEach((opt) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tg-poll-opt";
+      if (opt.chosen) btn.classList.add("is-picked");
+      if (poll.show_results && opt.correct) btn.classList.add("is-correct");
+      btn.disabled = Boolean(poll.closed || poll.has_voted);
+
+      if (poll.show_results) {
+        const bar = document.createElement("span");
+        bar.className = "tg-poll-bar";
+        bar.style.width = `${Math.max(0, Math.min(100, opt.percent || 0))}%`;
+        btn.appendChild(bar);
+      }
+
+      const lbl = document.createElement("span");
+      lbl.className = "tg-poll-opt-label";
+      const mark = opt.chosen ? "✓ " : (poll.show_results && opt.correct ? "★ " : "");
+      lbl.textContent = `${mark}${opt.text}`;
+      btn.appendChild(lbl);
+
+      if (poll.show_results) {
+        const pct = document.createElement("span");
+        pct.className = "tg-poll-opt-pct";
+        pct.textContent = `${opt.percent}%`;
+        btn.appendChild(pct);
+      } else {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          if (poll.multiple_choice) {
+            if (selected.has(opt.option_b64)) selected.delete(opt.option_b64);
+            else selected.add(opt.option_b64);
+            btn.classList.toggle("is-picked", selected.has(opt.option_b64));
+            if (submitBtn) submitBtn.hidden = selected.size === 0;
+          } else {
+            doVote([opt.option_b64]);
+          }
+        };
+      }
+      optsWrap.appendChild(btn);
+    });
+    card.appendChild(optsWrap);
+
+    if (poll.multiple_choice && !poll.show_results) {
+      submitBtn = document.createElement("button");
+      submitBtn.type = "button";
+      submitBtn.className = "btn btn-sm btn-primary btn-full";
+      submitBtn.style.marginTop = "8px";
+      submitBtn.textContent = "Gửi phiếu";
+      submitBtn.hidden = true;
+      submitBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (selected.size) doVote([...selected]);
+      };
+      card.appendChild(submitBtn);
+    }
+
+    if (poll.show_results && poll.solution) {
+      const sol = document.createElement("div");
+      sol.className = "tg-poll-solution";
+      sol.textContent = `Giải thích: ${poll.solution}`;
+      card.appendChild(sol);
+    }
+
+    const footer = document.createElement("div");
+    footer.className = "tg-poll-footer";
+    footer.textContent = `${poll.total_voters || 0} lượt bình chọn`;
+    card.appendChild(footer);
+
+    bubble.appendChild(card);
+    return true;
+  }
+
+  // ===== SCHEDULED MESSAGES SHEET & MODAL =====
+  const scheduledSheetOverlay = document.getElementById("scheduled-sheet-overlay");
+  const scheduledSheetList = document.getElementById("scheduled-sheet-list");
+  const scheduleModalOverlay = document.getElementById("schedule-modal-overlay");
+  const scheduleModalTitle = document.getElementById("schedule-modal-title");
+  const schedTextEl = document.getElementById("sched-text");
+  const schedDtEl = document.getElementById("sched-dt");
+  let editingScheduledId = null;
+
+  function toDatetimeLocalValue(iso) {
+    const d = iso ? new Date(iso) : new Date(Date.now() + 3600 * 1000);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function openScheduleModal(existingMsg) {
+    if (!scheduleModalOverlay) return;
+    editingScheduledId = existingMsg ? existingMsg.id : null;
+    if (scheduleModalTitle) {
+      scheduleModalTitle.textContent = existingMsg ? "Sửa tin nhắn đã lên lịch" : "Lên lịch gửi tin nhắn";
+    }
+    if (schedTextEl) schedTextEl.value = existingMsg ? (existingMsg.text || "") : (msgInput?.value.trim() || "");
+    if (schedDtEl) schedDtEl.value = toDatetimeLocalValue(existingMsg?.date || null);
+    scheduleModalOverlay.hidden = false;
+  }
+  document.getElementById("btn-sched-cancel")?.addEventListener("click", () => {
+    if (scheduleModalOverlay) scheduleModalOverlay.hidden = true;
+  });
+  document.getElementById("btn-sched-save")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    const text = (schedTextEl?.value || "").trim();
+    const dtVal = schedDtEl?.value || "";
+    if (!text) return toast("Vui lòng nhập nội dung tin nhắn.");
+    if (!dtVal) return toast("Vui lòng chọn thời gian gửi.");
+    const iso = new Date(dtVal).toISOString();
+    try {
+      if (editingScheduledId) {
+        await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/scheduled/${editingScheduledId}`, {
+          method: "PATCH", body: { text, schedule_iso: iso },
+        });
+        toast("Đã cập nhật tin nhắn đã lên lịch.");
+      } else {
+        await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
+          method: "POST", body: { text, reply_to: replyToMsgId, schedule_iso: iso },
+        });
+        if (msgInput) msgInput.value = "";
+        replyToMsgId = null;
+        if (replyBanner) replyBanner.hidden = true;
+        toast("Đã lên lịch gửi tin nhắn.");
+      }
+      if (scheduleModalOverlay) scheduleModalOverlay.hidden = true;
+      if (scheduledSheetOverlay && !scheduledSheetOverlay.hidden) await openScheduledSheet();
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+
+  async function openScheduledSheet() {
+    const aid = getActiveId();
+    if (!aid || !currentDialog || !scheduledSheetOverlay || !scheduledSheetList) return;
+    scheduledSheetList.innerHTML = '<p class="muted" style="padding:16px;margin:0;text-align:center;">Đang tải...</p>';
+    scheduledSheetOverlay.hidden = false;
+    try {
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/scheduled`);
+      const items = data.messages || [];
+      scheduledSheetList.innerHTML = "";
+      if (!items.length) {
+        scheduledSheetList.innerHTML = '<p class="muted" style="padding:16px;margin:0;text-align:center;">Chưa có tin nhắn nào được lên lịch.</p>';
+        return;
+      }
+      items.forEach((m) => {
+        const row = document.createElement("div");
+        row.className = "tg-sheet-item";
+        const title = document.createElement("div");
+        title.className = "tg-sheet-item-title";
+        title.textContent = m.text || m.media_label || "(trống)";
+        const sub = document.createElement("div");
+        sub.className = "tg-sheet-item-sub";
+        const dt = m.date ? new Date(m.date).toLocaleString("vi-VN") : "";
+        sub.textContent = `Gửi lúc: ${dt}`;
+        const acts = document.createElement("div");
+        acts.className = "tg-sheet-item-acts";
+
+        const bNow = document.createElement("button");
+        bNow.type = "button"; bNow.className = "btn btn-sm btn-primary"; bNow.textContent = "Gửi ngay";
+        bNow.onclick = async () => {
+          try {
+            await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/scheduled/${m.id}/send-now`, { method: "POST" });
+            toast("Đã gửi tin nhắn ngay.");
+            await openScheduledSheet();
+            await loadMessages();
+          } catch (err) { showAlert(chatAlert, err.message, true); }
+        };
+        const bEdit = document.createElement("button");
+        bEdit.type = "button"; bEdit.className = "btn btn-sm btn-secondary"; bEdit.textContent = "Sửa";
+        bEdit.onclick = () => openScheduleModal(m);
+
+        const bDel = document.createElement("button");
+        bDel.type = "button"; bDel.className = "btn btn-sm btn-danger"; bDel.textContent = "Xoá";
+        bDel.onclick = async () => {
+          const ok = await showConfirmModal({
+            title: "Xoá tin nhắn đã lên lịch?",
+            text: `Tin nhắn sẽ không được gửi vào lúc ${dt}.`,
+            okText: "Xoá",
+            danger: true,
+          });
+          if (!ok) return;
+          try {
+            await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/scheduled/${m.id}`, { method: "DELETE" });
+            await openScheduledSheet();
+          } catch (err) { showAlert(chatAlert, err.message, true); }
+        };
+        acts.append(bNow, bEdit, bDel);
+        row.append(title, sub, acts);
+        scheduledSheetList.appendChild(row);
+      });
+    } catch (err) {
+      scheduledSheetList.innerHTML = "";
+      const p = document.createElement("p");
+      p.className = "muted"; p.style.cssText = "padding:16px;margin:0;text-align:center;";
+      p.textContent = err.message || "Không tải được tin nhắn đã lên lịch.";
+      scheduledSheetList.appendChild(p);
+    }
+  }
+  document.getElementById("btn-open-scheduled")?.addEventListener("click", openScheduledSheet);
+  document.getElementById("btn-new-scheduled")?.addEventListener("click", () => openScheduleModal(null));
+  document.getElementById("btn-close-scheduled-sheet")?.addEventListener("click", () => {
+    if (scheduledSheetOverlay) scheduledSheetOverlay.hidden = true;
+  });
+  scheduledSheetOverlay?.addEventListener("click", (e) => {
+    if (e.target === scheduledSheetOverlay) scheduledSheetOverlay.hidden = true;
+  });
 
   // Tokenize text safely into DOM nodes (links, @username, #hashtag) without innerHTML.
   const MSG_ENTITY_RE = /(https?:\/\/[^\s<]+)|(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{3,31})|(?<![\p{L}\p{N}_])#([\p{L}\p{N}_]+)/gu;
@@ -1531,16 +1947,17 @@
         }
 
         renderMessageBubbleMedia(bubble, aid, currentDialog.id, m);
+        const hasPollCard = renderPollCard(bubble, aid, currentDialog.id, m);
 
         const textDiv = document.createElement("div");
         textDiv.className = "tg-msg-text";
         const prefix = m.pinned ? "📌 " : "";
-        const unviewableMedia = m.media_label && !VIEWABLE_MEDIA.has(m.media_label) ? `${m.media_label} ` : "";
+        const unviewableMedia = !hasPollCard && m.media_label && !VIEWABLE_MEDIA.has(m.media_label) ? `${m.media_label} ` : "";
         const bodyText = `${prefix}${unviewableMedia}${m.text || ""}`.trim();
         if (bodyText) {
           appendFormattedMessageText(textDiv, bodyText);
           bubble.appendChild(textDiv);
-        } else if (!m.media_label) {
+        } else if (!m.media_label && !hasPollCard) {
           textDiv.textContent = "(tin nhắn trống)";
           bubble.appendChild(textDiv);
         }
@@ -1895,18 +2312,10 @@
     await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/draft`, { method: "POST", body: { text: msgInput.value } });
     showAlert(chatAlert, "Đã lưu nháp.", false);
   });
-  document.getElementById("btn-schedule-msg")?.addEventListener("click", async () => {
-    const aid = getActiveId();
-    if (!aid || !currentDialog) return;
-    const text = msgInput.value.trim();
-    if (!text) return;
-    const iso = prompt("Thời gian ISO (UTC), ví dụ: 2026-12-25T10:00:00Z");
-    if (!iso) return;
-    await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
-      method: "POST", body: { text, reply_to: replyToMsgId, schedule_iso: iso },
-    });
-    msgInput.value = "";
-    showAlert(chatAlert, "Đã lên lịch.", false);
+  document.getElementById("btn-schedule-msg")?.addEventListener("click", () => {
+    if (!getActiveId() || !currentDialog) return;
+    if (attachPanel) attachPanel.hidden = true;
+    openScheduleModal(null);
   });
 
   document.getElementById("btn-send-media")?.addEventListener("click", async () => {
