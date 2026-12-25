@@ -27,6 +27,14 @@
   }
 
   // Bottom Navigation Views
+  const tgAppRoot = document.getElementById("tg-app-root");
+  const headerTitleEl = document.getElementById("tg-header-title");
+  const viewTitles = {
+    chats: "Telegram",
+    groups: "Danh bạ",
+    settings: "Cài đặt",
+    accounts: "Hồ sơ",
+  };
   const navBtns = document.querySelectorAll(".tg-nav-btn");
   const views = {
     chats: document.getElementById("view-chats"),
@@ -40,6 +48,10 @@
     Object.keys(views).forEach((k) => {
       if (views[k]) views[k].hidden = k !== name;
     });
+    if (headerTitleEl && viewTitles[name]) headerTitleEl.textContent = viewTitles[name];
+    if (name !== "chats") {
+      tgAppRoot?.classList.remove("in-chat");
+    }
     if (name === "chats") {
       loadDialogs();
       loadFolders();
@@ -52,6 +64,14 @@
     }
   }
   navBtns.forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+  document.getElementById("btn-header-refresh")?.addEventListener("click", () => {
+    const active = document.querySelector(".tg-nav-btn.is-active")?.dataset.view || "chats";
+    switchView(active);
+  });
+  document.getElementById("btn-fab-new")?.addEventListener("click", () => {
+    switchView("groups");
+    setTimeout(() => document.getElementById("contacts-search")?.focus(), 100);
+  });
 
   // WebSocket status
   const wsStatusEl = document.getElementById("ws-status");
@@ -353,10 +373,24 @@
   });
   document.getElementById("btn-back-dialogs")?.addEventListener("click", () => {
     chatLayout?.classList.remove("in-chat");
+    tgAppRoot?.classList.remove("in-chat");
   });
   document.getElementById("btn-toggle-attach")?.addEventListener("click", () => {
     if (attachPanel) attachPanel.hidden = !attachPanel.hidden;
   });
+
+  function formatDateSep(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const msgDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const diffDays = Math.round((today - msgDay) / 86400000);
+    if (diffDays === 0) return "Hôm nay";
+    if (diffDays === 1) return "Hôm qua";
+    return d.toLocaleDateString("vi-VN", { day: "numeric", month: "short", year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined });
+  }
 
   async function loadFolders() {
     const aid = getActiveId();
@@ -379,7 +413,7 @@
     if (!dialogsListEl) return;
     hideAlert(chatAlert);
     if (!aid) {
-      dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Vào mục <strong>Tài khoản</strong> để thêm/chọn tài khoản Telegram.</p>';
+      dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Vào mục <strong>Hồ sơ</strong> để thêm/chọn tài khoản Telegram.</p>';
       return;
     }
     const q = encodeURIComponent(dialogSearchEl?.value.trim() || "");
@@ -422,7 +456,7 @@
         bottom.appendChild(prev);
         if (d.unread_count > 0) {
           const u = document.createElement("span");
-          u.className = "tg-unread";
+          u.className = `tg-unread${d.muted ? " is-muted" : ""}`;
           u.textContent = String(d.unread_count);
           bottom.appendChild(u);
         }
@@ -444,6 +478,7 @@
     if (chatSearchInput) chatSearchInput.value = "";
     if (botCmdPopup) botCmdPopup.hidden = true;
     chatLayout?.classList.add("in-chat");
+    tgAppRoot?.classList.add("in-chat");
     if (activeChatTitle) activeChatTitle.textContent = d.title;
     if (activeChatAvatar) {
       activeChatAvatar.textContent = initials(d.title);
@@ -452,7 +487,7 @@
       activeChatAvatar.style.height = "38px";
       activeChatAvatar.style.fontSize = "14px";
     }
-    if (activeChatMeta) activeChatMeta.textContent = `ID: ${d.id}${d.muted ? " · Đã tắt TB" : ""}`;
+    if (activeChatMeta) activeChatMeta.textContent = `${d.type === "channel" ? "Kênh" : d.type === "group" ? "Nhóm" : "Trực tuyến"}${d.muted ? " · Đã tắt TB" : ""}`;
     await loadMessages();
   }
 
@@ -465,8 +500,22 @@
       const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35${q}`);
       messagesListEl.innerHTML = "";
       const msgs = data.messages || [];
+      if (!msgs.length) {
+        messagesListEl.innerHTML = '<div class="tg-empty-chat-pill">Chưa có tin nhắn nào</div>';
+        renderBotKeyboard(null);
+        return;
+      }
       let lastIncomingKeyboard = null;
+      let lastDateLabel = "";
       msgs.forEach((m) => {
+        const dLabel = formatDateSep(m.date);
+        if (dLabel && dLabel !== lastDateLabel) {
+          lastDateLabel = dLabel;
+          const sep = document.createElement("div");
+          sep.className = "tg-date-sep";
+          sep.textContent = dLabel;
+          messagesListEl.appendChild(sep);
+        }
         const bubble = document.createElement("div");
         bubble.className = `tg-bubble${m.out ? " is-out" : ""}`;
 
@@ -667,6 +716,7 @@
         method: "POST", body: { text, reply_to: replyToMsgId },
       });
       msgInput.value = "";
+      msgInput.style.height = "auto";
       replyToMsgId = null;
       if (replyBanner) replyBanner.hidden = true;
       await loadMessages();
@@ -1037,6 +1087,7 @@
     try {
       await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/leave`, { method: "POST", body: {} });
       chatLayout?.classList.remove("in-chat");
+      tgAppRoot?.classList.remove("in-chat");
       currentDialog = null;
       await loadDialogs();
     } catch (err) {
@@ -1061,6 +1112,8 @@
     return botCommandsCache;
   }
   msgInput?.addEventListener("input", async () => {
+    msgInput.style.height = "auto";
+    msgInput.style.height = Math.min(msgInput.scrollHeight, 110) + "px";
     const v = msgInput.value;
     if (!botCmdPopup) return;
     if (!v.startsWith("/")) { botCmdPopup.hidden = true; return; }
@@ -1073,7 +1126,13 @@
     matches.forEach((c) => {
       const row = document.createElement("div");
       row.className = "tg-cmd-item";
-      row.innerHTML = `<span class="cmd">/${c.command}</span><span class="desc">${c.description || ""}</span>`;
+      const cmdSpan = document.createElement("span");
+      cmdSpan.className = "cmd";
+      cmdSpan.textContent = `/${c.command}`;
+      const descSpan = document.createElement("span");
+      descSpan.className = "desc";
+      descSpan.textContent = c.description || "";
+      row.append(cmdSpan, descSpan);
       row.onclick = () => {
         msgInput.value = `/${c.command} `;
         botCmdPopup.hidden = true;
@@ -1103,14 +1162,19 @@
     list.forEach((c) => {
       const row = document.createElement("div");
       row.className = "tg-contact-row";
+      row.onclick = async () => {
+        if (!c.id) return;
+        switchView("chats");
+        await openDialog({ id: c.id, title: c.name, type: "user", muted: false, archived: false });
+      };
       const av = document.createElement("div");
       av.className = `tg-avatar ${avatarPalette(c.name)}`;
-      av.style.width = "42px";
-      av.style.height = "42px";
+      av.style.width = "44px";
+      av.style.height = "44px";
       av.style.fontSize = "15px";
       av.textContent = initials(c.name);
       const main = document.createElement("div");
-      main.style.minWidth = "0";
+      main.className = "tg-contact-main";
       const name = document.createElement("div");
       name.className = "tg-dialog-title";
       name.textContent = c.name;

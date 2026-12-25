@@ -2,14 +2,17 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  <title>Telegram Manager</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <title>Telegram</title>
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
 </head>
 <body>
   <!-- Reusable icon sprite (generic line icons, not brand assets) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="ic-chat" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8l-4 3.5V19a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></symbol>
+    <symbol id="ic-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></symbol>
+    <symbol id="ic-chevron" viewBox="0 0 24 24"><path d="M9.3 6.3 15 12l-5.7 5.7-1.4-1.4L12.2 12 7.9 7.7l1.4-1.4z"/></symbol>
     <symbol id="ic-dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></symbol>
     <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></symbol>
     <symbol id="ic-contacts" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3.2"/><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5H3zm13-7.3a3 3 0 1 0 0-6 3 3 0 0 0-2 .7 4.9 4.9 0 0 1 1.7 3.7c0 .65-.12 1.26-.33 1.8.2.03.4.05.63.05-.01 0 0 0 0 0zM21 19h-1.3c0-2-.8-3.7-2.1-4.8 2.1.3 3.4 2.2 3.4 4.8z"/></symbol>
@@ -41,12 +44,12 @@
     <symbol id="ic-clip" viewBox="0 0 24 24"><path d="M16.5 6.5 9 14a2.1 2.1 0 1 0 3 3l7-7a4 4 0 1 0-5.6-5.6l-7.6 7.6a5.9 5.9 0 0 0 8.3 8.3L21 13" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
   </svg>
 
-  <div class="tg-app">
+  <div class="tg-app" id="tg-app-root">
     <header class="tg-header">
       <div class="tg-header-left">
-        <div class="tg-logo">TG</div>
+        <div class="tg-logo" aria-hidden="true">TG</div>
         <div style="min-width:0;">
-          <div class="tg-header-title">Quản lý Telegram</div>
+          <div class="tg-header-title" id="tg-header-title">Telegram</div>
           <div class="tg-header-sub">
             <span id="ws-dot" class="ws-dot"></span>
             <span id="ws-status">Đang kết nối...</span>
@@ -55,15 +58,18 @@
           </div>
         </div>
       </div>
-      <div class="tg-menu-wrap">
-        <button type="button" class="tg-icon-btn" id="btn-header-menu" title="Tuỳ chọn"><svg><use href="#ic-dots"/></svg></button>
-        <div class="tg-dropdown" id="header-dropdown" hidden>
-          <button type="button" class="tg-dropdown-item" id="btn-toggle-dark"><svg class="ico"><use href="#ic-moon"/></svg> Chế độ đêm</button>
-          <button type="button" class="tg-dropdown-item" id="btn-goto-contacts"><svg class="ico"><use href="#ic-contacts"/></svg> Danh bạ</button>
-          <button type="button" class="tg-dropdown-item" id="btn-call-toast"><svg class="ico"><use href="#ic-call"/></svg> Gọi</button>
-          <button type="button" class="tg-dropdown-item" id="btn-new-group"><svg class="ico"><use href="#ic-group"/></svg> Nhóm mới</button>
-          <button type="button" class="tg-dropdown-item" id="btn-saved-messages"><svg class="ico"><use href="#ic-saved"/></svg> Tin nhắn đã lưu</button>
-          <button type="button" class="tg-dropdown-item" id="btn-money-toast"><svg class="ico"><use href="#ic-wallet"/></svg> Tiền</button>
+      <div class="tg-header-actions">
+        <button type="button" class="tg-icon-btn" id="btn-header-refresh" title="Tải lại"><svg><use href="#ic-refresh"/></svg></button>
+        <div class="tg-menu-wrap">
+          <button type="button" class="tg-icon-btn" id="btn-header-menu" title="Tuỳ chọn"><svg><use href="#ic-dots"/></svg></button>
+          <div class="tg-dropdown" id="header-dropdown" hidden>
+            <button type="button" class="tg-dropdown-item" id="btn-toggle-dark"><svg class="ico"><use href="#ic-moon"/></svg> Chế độ đêm</button>
+            <button type="button" class="tg-dropdown-item" id="btn-goto-contacts"><svg class="ico"><use href="#ic-contacts"/></svg> Danh bạ</button>
+            <button type="button" class="tg-dropdown-item" id="btn-call-toast"><svg class="ico"><use href="#ic-call"/></svg> Gọi</button>
+            <button type="button" class="tg-dropdown-item" id="btn-new-group"><svg class="ico"><use href="#ic-group"/></svg> Nhóm mới</button>
+            <button type="button" class="tg-dropdown-item" id="btn-saved-messages"><svg class="ico"><use href="#ic-saved"/></svg> Tin nhắn đã lưu</button>
+            <button type="button" class="tg-dropdown-item" id="btn-money-toast"><svg class="ico"><use href="#ic-wallet"/></svg> Tiền</button>
+          </div>
         </div>
       </div>
     </header>
@@ -74,8 +80,11 @@
         <div id="chat-layout" class="tg-chat-layout">
           <aside class="tg-sidebar">
             <div class="tg-search-wrap">
-              <input id="dialog-search" class="tg-search" type="text" placeholder="Tìm kiếm hội thoại...">
-              <button type="button" class="tg-icon-btn" id="btn-refresh-dialogs" title="Tải lại">↻</button>
+              <div class="tg-search-box">
+                <svg class="tg-search-ico"><use href="#ic-search"/></svg>
+                <input id="dialog-search" class="tg-search" type="text" placeholder="Tìm kiếm">
+              </div>
+              <button type="button" class="tg-icon-btn" id="btn-refresh-dialogs" title="Tải lại"><svg><use href="#ic-refresh"/></svg></button>
             </div>
             <div id="folders-bar" class="tg-folders">
               <button type="button" class="tg-folder-pill active" id="pill-inbox">Tất cả</button>
@@ -101,6 +110,7 @@
             <div id="dialogs-list" class="tg-dialog-list">
               <p class="muted" style="padding:14px; margin:0;">Đang tải hội thoại...</p>
             </div>
+            <button type="button" class="tg-fab" id="btn-fab-new" title="Tin nhắn mới / Nhóm mới"><svg><use href="#ic-pencil"/></svg></button>
           </aside>
 
           <main class="tg-chat-pane">
@@ -132,7 +142,7 @@
             </div>
 
             <div id="messages-list" class="tg-messages">
-              <p class="muted" style="text-align:center; margin-top:24px;">Chọn một cuộc trò chuyện để bắt đầu nhắn tin.</p>
+              <div class="tg-empty-chat-pill">Chọn một cuộc trò chuyện để bắt đầu nhắn tin</div>
             </div>
 
             <div id="reply-banner" class="tg-reply-bar" hidden>
@@ -169,7 +179,7 @@
               <form id="send-message-form" class="tg-composer" autocomplete="off">
                 <button type="button" class="tg-icon-btn" id="btn-toggle-attach" title="Đính kèm"><svg><use href="#ic-clip"/></svg></button>
                 <textarea id="msg-input" rows="1" placeholder="Tin nhắn"></textarea>
-                <button type="submit" class="tg-send-btn" id="btn-send-msg" title="Gửi"><svg style="width:17px;height:17px;fill:#fff;"><use href="#ic-send"/></svg></button>
+                <button type="submit" class="tg-send-btn" id="btn-send-msg" title="Gửi"><svg style="width:18px;height:18px;fill:#fff;margin-left:2px;"><use href="#ic-send"/></svg></button>
               </form>
             </div>
           </main>
@@ -179,7 +189,10 @@
       <!-- VIEW 2: DANH BẠ (contacts primary; group admin lives under Cài đặt) -->
       <section id="view-groups" class="tg-view" hidden>
         <div class="tg-search-wrap">
-          <input id="contacts-search" class="tg-search" type="text" placeholder="Tìm kiếm">
+          <div class="tg-search-box">
+            <svg class="tg-search-ico"><use href="#ic-search"/></svg>
+            <input id="contacts-search" class="tg-search" type="text" placeholder="Tìm kiếm danh bạ">
+          </div>
         </div>
         <div class="tg-contacts-actions">
           <button type="button" class="tg-contacts-action" id="btn-contacts-invite">
@@ -191,13 +204,13 @@
         </div>
         <div id="contacts-alert" class="alert" hidden style="margin:0 10px;"></div>
         <div class="tg-contacts-section-label">Xếp theo trạng thái hoạt động</div>
-        <div id="contacts-list">
+        <div id="contacts-list" class="tg-contacts-list">
           <p class="muted" style="padding:14px; margin:0;">Chưa chọn tài khoản Telegram.</p>
         </div>
       </section>
 
       <!-- VIEW 3: HỒ SƠ (own profile, Telegram style; + multi-account + add-account) -->
-      <section id="view-accounts" class="tg-view" hidden>
+      <section id="view-accounts" class="tg-view tg-view-grouped" hidden>
         <div class="tg-profile-head">
           <div class="tg-avatar tg-profile-avatar" id="profile-big-avatar">TG</div>
           <div class="tg-profile-name" id="profile-big-name">Chưa chọn tài khoản</div>
@@ -218,7 +231,7 @@
         <div class="tg-view-pad">
           <div class="panel-card">
             <div class="account-top" style="margin-bottom:8px;">
-              <h2 style="margin:0;">Tài khoản Telegram</h2>
+              <h2 style="margin:0;">Tài khoản đã kết nối</h2>
             </div>
             <div id="accounts-alert" class="alert" hidden></div>
             <div id="accounts-list" class="account-list">
@@ -226,54 +239,57 @@
             </div>
           </div>
 
-          <div class="panel-card">
-            <h2>Thêm tài khoản mới</h2>
-            <p class="subtitle" style="margin-bottom:12px;">Session mã hoá Fernet (HKDF từ SECRET_KEY) trong Supabase.</p>
-            <div id="login-flow-alert" class="alert" hidden></div>
+          <details class="panel-card tg-collapse-card">
+            <summary class="tg-collapse-summary">+ Thêm tài khoản Telegram mới</summary>
+            <div class="tg-collapse-body">
+              <div id="login-flow-alert" class="alert" hidden></div>
 
-            <form id="step-phone-form" autocomplete="off">
-              <div class="field">
-                <label for="tg-phone">Số điện thoại (kèm mã quốc gia)</label>
-                <input id="tg-phone" type="tel" placeholder="+84912345678" required>
-              </div>
-              <button class="btn btn-primary btn-full" type="submit" id="btn-send-code">Gửi mã OTP</button>
-            </form>
+              <form id="step-phone-form" autocomplete="off">
+                <div class="field">
+                  <label for="tg-phone">Số điện thoại (kèm mã quốc gia)</label>
+                  <input id="tg-phone" type="tel" placeholder="+84912345678" required>
+                </div>
+                <button class="btn btn-primary btn-full" type="submit" id="btn-send-code">Gửi mã OTP</button>
+              </form>
 
-            <form id="step-code-form" hidden autocomplete="off">
-              <p class="muted" id="code-sent-note" style="margin:0 0 10px;"></p>
-              <div class="field">
-                <label for="tg-code">Mã OTP Telegram</label>
-                <input id="tg-code" type="text" inputmode="numeric" placeholder="Nhập mã 5 số" required>
-              </div>
-              <div class="btn-row">
-                <button class="btn btn-primary" type="submit" id="btn-verify-code" style="flex:1;">Xác nhận OTP</button>
-                <button class="btn btn-secondary" type="button" id="btn-reset-flow">Huỷ</button>
-              </div>
-            </form>
+              <form id="step-code-form" hidden autocomplete="off">
+                <p class="muted" id="code-sent-note" style="margin:0 0 10px;"></p>
+                <div class="field">
+                  <label for="tg-code">Mã OTP Telegram</label>
+                  <input id="tg-code" type="text" inputmode="numeric" placeholder="Nhập mã 5 số" required>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn-primary" type="submit" id="btn-verify-code" style="flex:1;">Xác nhận OTP</button>
+                  <button class="btn btn-secondary" type="button" id="btn-reset-flow">Huỷ</button>
+                </div>
+              </form>
 
-            <form id="step-2fa-form" hidden autocomplete="off">
-              <p class="muted" style="margin:0 0 10px;">Nhập mật khẩu xác minh 2 bước (2FA).</p>
-              <div class="field">
-                <label for="tg-2fa">Mật khẩu 2FA</label>
-                <input id="tg-2fa" type="password" placeholder="Nhập mật khẩu 2FA" required>
-              </div>
-              <div class="btn-row">
-                <button class="btn btn-primary" type="submit" id="btn-verify-2fa" style="flex:1;">Xác nhận 2FA</button>
-                <button class="btn btn-secondary" type="button" id="btn-reset-2fa">Huỷ</button>
-              </div>
-            </form>
+              <form id="step-2fa-form" hidden autocomplete="off">
+                <p class="muted" style="margin:0 0 10px;">Nhập mật khẩu xác minh 2 bước (2FA).</p>
+                <div class="field">
+                  <label for="tg-2fa">Mật khẩu 2FA</label>
+                  <input id="tg-2fa" type="password" placeholder="Nhập mật khẩu 2FA" required>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn-primary" type="submit" id="btn-verify-2fa" style="flex:1;">Xác nhận 2FA</button>
+                  <button class="btn btn-secondary" type="button" id="btn-reset-2fa">Huỷ</button>
+                </div>
+              </form>
+            </div>
+          </details>
+
+          <div class="panel-card" style="padding:0; overflow:hidden;">
+            <div class="tg-profile-tabs" style="margin-top:0;">
+              <button type="button" class="tg-profile-tab active">Bài đăng</button>
+              <button type="button" class="tg-profile-tab">Bài đã lưu trữ</button>
+            </div>
+            <div class="tg-profile-empty">Chưa có gì hết...<br>Hình và video đã đăng sẽ hiển thị trên trang cá nhân của bạn.</div>
           </div>
-
-          <div class="tg-profile-tabs">
-            <button type="button" class="tg-profile-tab active">Bài đăng</button>
-            <button type="button" class="tg-profile-tab">Bài đã lưu trữ</button>
-          </div>
-          <div class="tg-profile-empty">Chưa có gì hết...<br>Hình và video đã đăng sẽ hiển thị trên trang cá nhân của bạn.</div>
         </div>
       </section>
 
       <!-- VIEW 4: CÀI ĐẶT (nested Telegram-style list) -->
-      <section id="view-settings" class="tg-view" hidden>
+      <section id="view-settings" class="tg-view tg-view-grouped" hidden>
         <div class="tg-view-pad">
           <div id="settings-alert" class="alert" hidden></div>
 
@@ -281,7 +297,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-account">
               <span class="tg-settings-ico" style="background:#2d8cc9;"><svg><use href="#ic-user"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Tài khoản</div><div class="tg-settings-sub">Số, Tên người dùng, Bio</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-account" hidden>
               <div class="panel-card">
@@ -310,9 +326,9 @@
             </div>
 
             <button type="button" class="tg-settings-row" data-panel="panel-chat-settings">
-              <span class="tg-settings-ico" style="background:#4caf50;"><svg><use href="#ic-saved"/></svg></span>
+              <span class="tg-settings-ico" style="background:#4caf50;"><svg><use href="#ic-chat"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Cài đặt chat</div><div class="tg-settings-sub">Hình nền, Chế độ đêm, Hiệu ứng</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-chat-settings" hidden>
               <div class="panel-card">
@@ -326,7 +342,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-privacy">
               <span class="tg-settings-ico" style="background:#7bc862;"><svg><use href="#ic-shield"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Riêng tư &amp; Bảo mật</div><div class="tg-settings-sub">Trạng thái, Thiết bị, Passkey</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-privacy" hidden>
               <div class="panel-card">
@@ -343,7 +359,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-notif">
               <span class="tg-settings-ico" style="background:#e17076;"><svg><use href="#ic-bell"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Thông báo</div><div class="tg-settings-sub">Âm thanh, Cuộc gọi, Badge</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-notif" hidden>
               <div class="panel-card"><p class="muted" style="margin:0;">Tuỳ chỉnh thông báo nâng cao chưa khả dụng trong bản này — dùng nút tắt thông báo theo từng hội thoại trong Chat.</p></div>
@@ -352,7 +368,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-data">
               <span class="tg-settings-ico" style="background:#6ec9cb;"><svg><use href="#ic-db"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Dữ liệu &amp; Lưu trữ</div><div class="tg-settings-sub">Cài đặt tải xuống media</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-data" hidden>
               <div class="panel-card"><p class="muted" style="margin:0;">Tệp tải lên giới hạn 15&nbsp;MB/lượt để an toàn RAM máy chủ.</p></div>
@@ -361,7 +377,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-folders">
               <span class="tg-settings-ico" style="background:#65aadd;"><svg><use href="#ic-folder"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Thư mục chat</div><div class="tg-settings-sub">Xếp chat vào thư mục</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-folders" hidden>
               <div class="panel-card"><p class="muted" style="margin:0;">Quản lý trực tiếp bằng dải thẻ thư mục phía trên danh sách Chat.</p></div>
@@ -370,7 +386,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-groups-admin">
               <span class="tg-settings-ico" style="background:#a695e7;"><svg><use href="#ic-group"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Nhóm &amp; Kênh quản trị</div><div class="tg-settings-sub">Tạo, sửa, cấm, link mời</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-groups-admin" hidden>
               <div class="panel-card">
@@ -399,7 +415,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-devices2">
               <span class="tg-settings-ico" style="background:#e17076;"><svg><use href="#ic-device"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Thiết bị</div><div class="tg-settings-sub">Quản lý thiết bị kết nối</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-devices2" hidden>
               <div class="panel-card"><p class="muted" style="margin:0;">Xem và thu hồi trong mục <strong>Riêng tư &amp; Bảo mật → Thiết bị đăng nhập</strong> ở trên.</p></div>
@@ -408,7 +424,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-battery">
               <span class="tg-settings-ico" style="background:#eda86c;"><svg><use href="#ic-battery"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Tiết kiệm pin</div><div class="tg-settings-sub">Giảm mức độ sử dụng khi pin yếu</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-battery" hidden>
               <div class="panel-card"><p class="muted" style="margin:0;">Không áp dụng cho ứng dụng web.</p></div>
@@ -417,7 +433,7 @@
             <button type="button" class="tg-settings-row" data-panel="panel-lang">
               <span class="tg-settings-ico" style="background:#707579;"><svg><use href="#ic-lang"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Ngôn ngữ</div><div class="tg-settings-sub">Tiếng Việt</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-lang" hidden>
               <div class="panel-card"><p class="muted" style="margin:0;">Hiện chỉ hỗ trợ Tiếng Việt.</p></div>
@@ -426,23 +442,19 @@
             <button type="button" class="tg-settings-row" data-panel="panel-premium">
               <span class="tg-settings-ico" style="background:#ffb300;"><svg><use href="#ic-star"/></svg></span>
               <span class="tg-settings-main"><div class="tg-settings-label">Telegram Premium</div><div class="tg-settings-sub">Sao Telegram · Tặng Quà</div></span>
-              <span class="tg-settings-chevron">›</span>
+              <svg class="tg-settings-chevron"><use href="#ic-chevron"/></svg>
             </button>
             <div class="tg-settings-panel" id="panel-premium" hidden>
               <div class="panel-card"><p class="muted" style="margin:0;">Không áp dụng cho công cụ quản trị nội bộ này.</p></div>
             </div>
           </div>
 
-          <div class="panel-card">
-            <p class="muted" style="margin:0;">Hết hạn phiên admin: <strong id="session-expiry" data-iso="{{ session_expires_at }}">...</strong></p>
-          </div>
-
-          <form method="post" action="/logout" id="logout-form">
+          <form method="post" action="/logout" id="logout-form" style="margin-top:4px;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="btn btn-danger btn-full" type="submit">Đăng xuất phiên quản trị</button>
+            <button class="btn btn-danger btn-full" type="submit">Đăng xuất phiên</button>
           </form>
 
-          <div class="tg-settings-footer">Telegram Manager Web · bản tự phát triển</div>
+          <div class="tg-settings-footer">Telegram cho Web · hết hạn phiên: <span id="session-expiry" data-iso="{{ session_expires_at }}">...</span></div>
         </div>
       </section>
     </div>
@@ -460,13 +472,13 @@
     </div>
 
     <nav class="tg-bottom-nav" aria-label="Điều hướng">
-      <button type="button" class="tg-nav-btn is-active" data-view="chats"><svg><use href="#ic-saved"/></svg><span>Chat</span></button>
-      <button type="button" class="tg-nav-btn" data-view="groups"><svg><use href="#ic-contacts"/></svg><span>Danh bạ</span></button>
-      <button type="button" class="tg-nav-btn" data-view="settings"><svg><use href="#ic-gear"/></svg><span>Cài đặt</span></button>
-      <button type="button" class="tg-nav-btn" data-view="accounts"><svg><use href="#ic-user"/></svg><span>Hồ sơ</span></button>
+      <button type="button" class="tg-nav-btn is-active" data-view="chats"><span class="tg-nav-pill"><svg><use href="#ic-chat"/></svg></span><span>Chat</span></button>
+      <button type="button" class="tg-nav-btn" data-view="groups"><span class="tg-nav-pill"><svg><use href="#ic-contacts"/></svg></span><span>Danh bạ</span></button>
+      <button type="button" class="tg-nav-btn" data-view="settings"><span class="tg-nav-pill"><svg><use href="#ic-gear"/></svg></span><span>Cài đặt</span></button>
+      <button type="button" class="tg-nav-btn" data-view="accounts"><span class="tg-nav-pill"><svg><use href="#ic-user"/></svg></span><span>Hồ sơ</span></button>
     </nav>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v={{ asset_v }}"></script>
 </body>
 </html>

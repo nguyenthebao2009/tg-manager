@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -58,6 +60,29 @@ BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 
+def _compute_asset_version() -> str:
+    """Lấy commit hash ngắn để cache-busting cho CSS/JS mỗi lần deploy."""
+    env_commit = os.getenv("RENDER_GIT_COMMIT", "").strip()
+    if env_commit:
+        return env_commit[:7]
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(BASE_DIR.parent),
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        ).strip()
+        if out:
+            return out
+    except Exception:
+        pass
+    return "v2"
+
+
+ASSET_VERSION = _compute_asset_version()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = load_settings()
@@ -77,7 +102,7 @@ async def lifespan(app: FastAPI):
     app.state.db = db
     app.state.fernet = fernet
     app.state.tg = tg
-    logger.info("Ứng dụng Telegram Account Manager đã khởi động.")
+    logger.info("Ứng dụng Telegram Account Manager đã khởi động (assets=%s).", ASSET_VERSION)
     try:
         yield
     finally:
@@ -106,6 +131,8 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if not request.url.path.startswith("/static/"):
         response.headers.setdefault("Cache-Control", "no-store")
+    else:
+        response.headers.setdefault("Cache-Control", "public, max-age=0, must-revalidate")
     return response
 
 
@@ -157,13 +184,13 @@ async def login_page(request: Request):
     response = templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={"error": None, "csrf_token": ""},
+        context={"error": None, "csrf_token": "", "asset_v": ASSET_VERSION},
     )
     csrf_token = set_login_csrf_cookie(response, settings)
     final_response = templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={"error": None, "csrf_token": csrf_token},
+        context={"error": None, "csrf_token": csrf_token, "asset_v": ASSET_VERSION},
     )
     final_response.set_cookie(
         key=settings.csrf_cookie_name,
@@ -195,6 +222,7 @@ async def login_submit(
             context={
                 "error": "Phiên biểu mẫu hết hạn hoặc CSRF không hợp lệ. Vui lòng thử lại.",
                 "csrf_token": cookie_csrf,
+                "asset_v": ASSET_VERSION,
             },
             status_code=status.HTTP_403_FORBIDDEN,
         )
@@ -208,6 +236,7 @@ async def login_submit(
             context={
                 "error": f"Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau {minutes} phút.",
                 "csrf_token": cookie_csrf,
+                "asset_v": ASSET_VERSION,
             },
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
@@ -224,7 +253,7 @@ async def login_submit(
         return templates.TemplateResponse(
             request=request,
             name="login.html",
-            context={"error": msg, "csrf_token": cookie_csrf},
+            context={"error": msg, "csrf_token": cookie_csrf, "asset_v": ASSET_VERSION},
             status_code=code,
         )
 
@@ -267,6 +296,7 @@ async def dashboard(request: Request):
         context={
             "csrf_token": session.csrf_token,
             "session_expires_at": session.expires_at.isoformat(),
+            "asset_v": ASSET_VERSION,
         },
     )
 
