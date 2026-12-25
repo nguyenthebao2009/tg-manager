@@ -48,14 +48,17 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         title = getattr(sender, "title", "") or ""
         sender_name = (f"{first} {last}".strip() or title).strip()
 
-    keyboard: list[str] = []
+    keyboard: list[list[str]] = []
     markup = getattr(msg, "reply_markup", None)
     if isinstance(markup, types.ReplyKeyboardMarkup):
         for row in markup.rows:
+            row_labels: list[str] = []
             for btn in row.buttons:
                 label = getattr(btn, "text", "")
                 if label:
-                    keyboard.append(label)
+                    row_labels.append(label)
+            if row_labels:
+                keyboard.append(row_labels)
 
     file_name = ""
     if getattr(msg, "document", None):

@@ -186,6 +186,7 @@
                 <button type="button" class="tg-pill-action" id="btn-bot-otp">Lấy Mã OTP</button>
               </div>
               <form id="send-message-form" class="tg-composer" autocomplete="off">
+                <button type="button" class="tg-bot-menu-btn" id="btn-bot-menu" hidden title="Menu lệnh bot">Menu</button>
                 <button type="button" class="tg-icon-btn" id="btn-toggle-attach" title="Đính kèm"><svg><use href="#ic-clip"/></svg></button>
                 <textarea id="msg-input" rows="1" placeholder="Tin nhắn"></textarea>
                 <button type="submit" class="tg-send-btn" id="btn-send-msg" title="Gửi"><svg style="width:18px;height:18px;fill:#fff;margin-left:2px;"><use href="#ic-send"/></svg></button>
@@ -476,6 +477,20 @@
         <div class="tg-modal-actions">
           <button type="button" class="is-danger" id="btn-phone-no">Không</button>
           <button type="button" id="btn-phone-yes">Đúng</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bot Menu Bottom Sheet -->
+    <div class="tg-sheet-overlay" id="bot-menu-overlay" hidden>
+      <div class="tg-bottom-sheet" role="dialog" aria-label="Menu lệnh bot">
+        <div class="tg-sheet-handle"></div>
+        <div class="tg-sheet-header">
+          <div class="tg-sheet-title" id="bot-menu-title">Menu lệnh bot</div>
+          <button type="button" class="tg-icon-btn" id="btn-close-bot-menu" title="Đóng">✕</button>
+        </div>
+        <div id="bot-menu-list" class="tg-sheet-list">
+          <p class="muted" style="padding:14px;margin:0;text-align:center;">Đang tải lệnh...</p>
         </div>
       </div>
     </div>

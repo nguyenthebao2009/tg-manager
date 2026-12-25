@@ -609,6 +609,12 @@
     if (chatSearchBar) chatSearchBar.hidden = true;
     if (chatSearchInput) chatSearchInput.value = "";
     if (botCmdPopup) botCmdPopup.hidden = true;
+    const btnBotMenuEl = document.getElementById("btn-bot-menu");
+    if (btnBotMenuEl) btnBotMenuEl.hidden = !d.is_bot;
+    const botMenuOverlayEl = document.getElementById("bot-menu-overlay");
+    if (botMenuOverlayEl) botMenuOverlayEl.hidden = true;
+    botCommandsCache = [];
+    botCommandsFetchedFor = null;
     chatLayout?.classList.add("in-chat");
     tgAppRoot?.classList.add("in-chat");
     if (activeChatTitle) activeChatTitle.textContent = d.title;
@@ -776,30 +782,53 @@
     }
   }
 
-  // Custom reply-keyboard pill (ex: nút "Lấy Mã OTP" bot gửi kèm tin nhắn)
+  // Custom ReplyKeyboardMarkup GRID (giữ nguyên cấu trúc hàng/cột gốc từ bot)
   const botInlineActionEl = document.getElementById("bot-inline-action");
-  function renderBotKeyboard(labels) {
+  function renderBotKeyboard(rawRows) {
     if (!botInlineActionEl) return;
     botInlineActionEl.innerHTML = "";
-    if (!labels || !labels.length) {
+    if (!rawRows || !rawRows.length) {
       botInlineActionEl.hidden = true;
       return;
     }
-    labels.forEach((label) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "tg-pill-action";
-      b.textContent = label;
-      b.onclick = async () => {
-        const aid = getActiveId();
-        if (!aid || !currentDialog) return;
-        await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
-          method: "POST", body: { text: label, reply_to: null },
-        });
-        await loadMessages();
-      };
-      botInlineActionEl.appendChild(b);
+    // Hỗ trợ cả mảng 2 chiều list[list[str]] (chuẩn mới) lẫn mảng phẳng cũ
+    const rows = Array.isArray(rawRows[0]) ? rawRows : [rawRows];
+    const gridWrap = document.createElement("div");
+    gridWrap.className = "tg-kb-grid";
+
+    rows.forEach((row) => {
+      if (!Array.isArray(row) || !row.length) return;
+      const cols = Math.min(Math.max(row.length, 1), 3);
+      const rowEl = document.createElement("div");
+      rowEl.className = "tg-kb-row";
+      rowEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+
+      row.forEach((label) => {
+        const text = String(label || "");
+        if (!text) return;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tg-kb-btn";
+        b.textContent = text;
+        b.title = text;
+        b.onclick = async () => {
+          const aid = getActiveId();
+          if (!aid || !currentDialog) return;
+          await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
+            method: "POST", body: { text, reply_to: null },
+          });
+          await loadMessages();
+        };
+        rowEl.appendChild(b);
+      });
+      gridWrap.appendChild(rowEl);
     });
+
+    if (!gridWrap.childElementCount) {
+      botInlineActionEl.hidden = true;
+      return;
+    }
+    botInlineActionEl.appendChild(gridWrap);
     botInlineActionEl.hidden = false;
   }
 
@@ -1251,9 +1280,22 @@
     }
   });
 
-  // ===== BOT COMMAND AUTOCOMPLETE ("/" trong khung soạn tin) =====
+  // ===== BOT COMMAND AUTOCOMPLETE ("/") & MENU BOTTOM SHEET =====
+  const botMenuBtn = document.getElementById("btn-bot-menu");
+  const botMenuOverlay = document.getElementById("bot-menu-overlay");
+  const botMenuList = document.getElementById("bot-menu-list");
+  const botMenuTitle = document.getElementById("bot-menu-title");
   let botCommandsCache = [];
   let botCommandsFetchedFor = null;
+
+  function selectBotCommand(command) {
+    if (!msgInput) return;
+    msgInput.value = `/${command} `;
+    if (botCmdPopup) botCmdPopup.hidden = true;
+    if (botMenuOverlay) botMenuOverlay.hidden = true;
+    msgInput.focus();
+  }
+
   async function ensureBotCommands() {
     const aid = getActiveId();
     if (!aid || !currentDialog) return [];
@@ -1267,6 +1309,40 @@
     }
     return botCommandsCache;
   }
+
+  botMenuBtn?.addEventListener("click", async () => {
+    if (!botMenuOverlay || !botMenuList || !currentDialog) return;
+    if (botMenuTitle) botMenuTitle.textContent = currentDialog.title || "Menu lệnh bot";
+    botMenuList.innerHTML = '<p class="muted" style="padding:16px;margin:0;text-align:center;">Đang tải lệnh...</p>';
+    botMenuOverlay.hidden = false;
+    const cmds = await ensureBotCommands();
+    botMenuList.innerHTML = "";
+    if (!cmds.length) {
+      botMenuList.innerHTML = '<p class="muted" style="padding:16px;margin:0;text-align:center;">Bot này chưa khai báo danh sách lệnh.</p>';
+      return;
+    }
+    cmds.forEach((c) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "tg-bot-cmd-row";
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "tg-bot-cmd-name";
+      nameSpan.textContent = `/${c.command}`;
+      const descSpan = document.createElement("span");
+      descSpan.className = "tg-bot-cmd-desc";
+      descSpan.textContent = c.description || "";
+      row.append(nameSpan, descSpan);
+      row.onclick = () => selectBotCommand(c.command);
+      botMenuList.appendChild(row);
+    });
+  });
+  document.getElementById("btn-close-bot-menu")?.addEventListener("click", () => {
+    if (botMenuOverlay) botMenuOverlay.hidden = true;
+  });
+  botMenuOverlay?.addEventListener("click", (e) => {
+    if (e.target === botMenuOverlay) botMenuOverlay.hidden = true;
+  });
+
   msgInput?.addEventListener("input", async () => {
     msgInput.style.height = "auto";
     msgInput.style.height = Math.min(msgInput.scrollHeight, 110) + "px";
@@ -1289,11 +1365,7 @@
       descSpan.className = "desc";
       descSpan.textContent = c.description || "";
       row.append(cmdSpan, descSpan);
-      row.onclick = () => {
-        msgInput.value = `/${c.command} `;
-        botCmdPopup.hidden = true;
-        msgInput.focus();
-      };
+      row.onclick = () => selectBotCommand(c.command);
       botCmdPopup.appendChild(row);
     });
     botCmdPopup.hidden = false;
