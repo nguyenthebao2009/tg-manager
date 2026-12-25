@@ -898,6 +898,8 @@
     if (botCmdPopup) botCmdPopup.hidden = true;
     const btnBotMenuEl = document.getElementById("btn-bot-menu");
     if (btnBotMenuEl) btnBotMenuEl.hidden = true;
+    const pinnedBannerEl = document.getElementById("pinned-banner");
+    if (pinnedBannerEl) pinnedBannerEl.hidden = true;
     const botMenuOverlayEl = document.getElementById("bot-menu-overlay");
     if (botMenuOverlayEl) botMenuOverlayEl.hidden = true;
     botCommandsCache = [];
@@ -920,6 +922,109 @@
     await loadMessages();
   }
 
+  const pinnedBanner = document.getElementById("pinned-banner");
+  const pinnedBannerText = document.getElementById("pinned-banner-text");
+  let activePinnedMsgId = null;
+
+  function scrollToMessageId(msgId) {
+    if (!messagesListEl || !msgId) return;
+    const target = messagesListEl.querySelector(`[data-msg-id="${msgId}"]`);
+    if (!target) {
+      toast("Tin nhắn nằm ngoài danh sách đang tải.");
+      return;
+    }
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.remove("is-jump-highlight");
+    void target.offsetWidth;
+    target.classList.add("is-jump-highlight");
+  }
+
+  pinnedBanner?.addEventListener("click", () => {
+    if (activePinnedMsgId) scrollToMessageId(activePinnedMsgId);
+  });
+
+  function updatePinnedBanner(msgs) {
+    if (!pinnedBanner || !pinnedBannerText) return;
+    let latestPinned = null;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].pinned) {
+        latestPinned = msgs[i];
+        break;
+      }
+    }
+    if (!latestPinned) {
+      activePinnedMsgId = null;
+      pinnedBanner.hidden = true;
+      return;
+    }
+    activePinnedMsgId = latestPinned.id;
+    const preview = (latestPinned.text || latestPinned.media_label || "Tin nhắn đã ghim")
+      .replace(/\s+/g, " ")
+      .trim();
+    pinnedBannerText.textContent = preview.slice(0, 90);
+    pinnedBanner.hidden = false;
+  }
+
+  // Tokenize text safely into DOM nodes (links, @username, #hashtag) without innerHTML.
+  const MSG_ENTITY_RE = /(https?:\/\/[^\s<]+)|(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{3,31})|(?<![\p{L}\p{N}_])#([\p{L}\p{N}_]+)/gu;
+  function appendFormattedMessageText(container, text) {
+    const src = String(text || "");
+    if (!src) return;
+    MSG_ENTITY_RE.lastIndex = 0;
+    let lastIdx = 0;
+    let match;
+    while ((match = MSG_ENTITY_RE.exec(src)) !== null) {
+      if (match.index > lastIdx) {
+        container.appendChild(document.createTextNode(src.slice(lastIdx, match.index)));
+      }
+      if (match[1]) {
+        let url = match[1];
+        let trailing = "";
+        const trailMatch = url.match(/[.,)!?;:]+$/);
+        if (trailMatch) {
+          trailing = trailMatch[0];
+          url = url.slice(0, -trailing.length);
+        }
+        const a = document.createElement("a");
+        a.className = "tg-msg-link";
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = url;
+        a.onclick = (e) => e.stopPropagation();
+        container.appendChild(a);
+        if (trailing) container.appendChild(document.createTextNode(trailing));
+      } else if (match[2]) {
+        const uname = match[2];
+        const a = document.createElement("a");
+        a.className = "tg-msg-mention";
+        a.href = "#";
+        a.textContent = `@${uname}`;
+        a.onclick = async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const lower = uname.toLowerCase();
+          const found = cachedDialogs.find((d) => (d.username || "").toLowerCase() === lower);
+          if (found) {
+            await openDialog(found);
+          } else {
+            toast(`Chưa có hội thoại với @${uname} trong danh sách.`);
+          }
+        };
+        container.appendChild(a);
+      } else if (match[3]) {
+        const span = document.createElement("span");
+        span.className = "tg-msg-hashtag";
+        span.textContent = `#${match[3]}`;
+        container.appendChild(span);
+      }
+      lastIdx = MSG_ENTITY_RE.lastIndex;
+    }
+    if (lastIdx < src.length) {
+      container.appendChild(document.createTextNode(src.slice(lastIdx)));
+    }
+  }
+
   async function loadMessages(search) {
     const aid = getActiveId();
     if (!aid || !currentDialog || !messagesListEl) return;
@@ -929,11 +1034,13 @@
       const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35${q}`);
       messagesListEl.innerHTML = "";
       const msgs = data.messages || [];
+      updatePinnedBanner(msgs);
       if (!msgs.length) {
         messagesListEl.innerHTML = '<div class="tg-empty-chat-pill">Chưa có tin nhắn nào</div>';
         renderBotKeyboard(null);
         return;
       }
+      const msgMap = new Map(msgs.map((item) => [item.id, item]));
       const isGroupChat = Boolean(currentDialog.type && currentDialog.type !== "user");
       let lastIncomingKeyboard = null;
       let lastDateLabel = "";
@@ -950,6 +1057,7 @@
         const senderDisplay = m.sender_name || (currentDialog.type === "channel" ? currentDialog.title : "Thành viên");
         const bubble = document.createElement("div");
         bubble.className = `tg-bubble${m.out ? " is-out" : ""}`;
+        bubble.dataset.msgId = String(m.id);
 
         if (showGroupSender) {
           const senderEl = document.createElement("div");
@@ -962,14 +1070,41 @@
           bubble.appendChild(senderEl);
         }
 
+        if (m.forwarded_from) {
+          const fwdEl = document.createElement("div");
+          fwdEl.className = "tg-fwd-label";
+          fwdEl.textContent = `Chuyển tiếp từ ${m.forwarded_from}`;
+          bubble.appendChild(fwdEl);
+        }
+
+        // Chỉ hiện quote nếu tin được trả lời nằm trong batch 35 tin đang tải (tránh gọi API thừa).
+        if (m.reply_to_id && msgMap.has(m.reply_to_id)) {
+          const quoted = msgMap.get(m.reply_to_id);
+          const quoteEl = document.createElement("div");
+          quoteEl.className = "tg-reply-quote";
+          const qSender = document.createElement("div");
+          qSender.className = "tg-reply-quote-sender";
+          qSender.textContent = quoted.out ? "Bạn" : (quoted.sender_name || currentDialog.title || "Tin nhắn");
+          const qText = document.createElement("div");
+          qText.className = "tg-reply-quote-text";
+          qText.textContent = (quoted.text || quoted.media_label || "(tin nhắn trống)").replace(/\s+/g, " ").trim();
+          quoteEl.append(qSender, qText);
+          quoteEl.onclick = (e) => {
+            e.stopPropagation();
+            scrollToMessageId(m.reply_to_id);
+          };
+          bubble.appendChild(quoteEl);
+        }
+
         renderMessageBubbleMedia(bubble, aid, currentDialog.id, m);
 
         const textDiv = document.createElement("div");
+        textDiv.className = "tg-msg-text";
         const prefix = m.pinned ? "📌 " : "";
         const unviewableMedia = m.media_label && !VIEWABLE_MEDIA.has(m.media_label) ? `${m.media_label} ` : "";
         const bodyText = `${prefix}${unviewableMedia}${m.text || ""}`.trim();
         if (bodyText) {
-          textDiv.textContent = bodyText;
+          appendFormattedMessageText(textDiv, bodyText);
           bubble.appendChild(textDiv);
         } else if (!m.media_label) {
           textDiv.textContent = "(tin nhắn trống)";
@@ -998,13 +1133,23 @@
 
         const meta = document.createElement("div");
         meta.className = "tg-bubble-meta";
+        if (m.edited) {
+          const ed = document.createElement("span");
+          ed.className = "tg-edited-label";
+          ed.textContent = "Đã chỉnh sửa";
+          meta.appendChild(ed);
+        }
         const t = document.createElement("span");
         t.textContent = shortTime(m.date);
         meta.appendChild(t);
         if (m.out) {
+          // Giới hạn API: Telethon không cung cấp trạng thái "đối phương đã đọc"
+          // theo thời gian thực một cách đơn giản ở luồng tải lịch sử thường,
+          // nên chỉ hiện 1 dấu tick xám (đã gửi thành công), không giả lập tick kép.
           const chk = document.createElement("span");
           chk.className = "tg-bubble-checks";
-          chk.textContent = "✓✓";
+          chk.title = "Đã gửi";
+          chk.textContent = "✓";
           meta.appendChild(chk);
         }
         bubble.appendChild(meta);

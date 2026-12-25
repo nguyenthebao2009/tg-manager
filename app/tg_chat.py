@@ -109,6 +109,28 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
     media_mime = getattr(file_obj, "mime_type", None) or ""
     media_size = int(getattr(file_obj, "size", 0) or 0) if file_obj is not None else 0
 
+    edited = bool(getattr(msg, "edit_date", None))
+    forwarded_from = ""
+    fwd = getattr(msg, "fwd_from", None)
+    if fwd is not None:
+        fwd_name = getattr(fwd, "from_name", None)
+        if fwd_name:
+            forwarded_from = str(fwd_name).strip()
+        if not forwarded_from:
+            fwd_obj = getattr(msg, "forward", None)
+            if fwd_obj is not None:
+                f_chat = getattr(fwd_obj, "chat", None)
+                f_sender = getattr(fwd_obj, "sender", None)
+                if f_chat is not None:
+                    forwarded_from = str(getattr(f_chat, "title", "") or "").strip()
+                elif f_sender is not None:
+                    ff = getattr(f_sender, "first_name", "") or ""
+                    fl = getattr(f_sender, "last_name", "") or ""
+                    ft = getattr(f_sender, "title", "") or ""
+                    forwarded_from = (f"{ff} {fl}".strip() or ft).strip()
+        if not forwarded_from:
+            forwarded_from = "nguồn ẩn"
+
     return {
         "id": int(msg.id),
         "chat_id": int(msg.chat_id) if msg.chat_id is not None else 0,
@@ -121,6 +143,8 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         "sender_id": int(sender_id) if isinstance(sender_id, int) else None,
         "sender_name": sender_name,
         "date": msg.date.isoformat() if msg.date else None,
+        "edited": edited,
+        "forwarded_from": forwarded_from,
         "pinned": bool(getattr(msg, "pinned", False)),
         "reply_to_id": reply_to_id,
         "reactions": reactions_out,
