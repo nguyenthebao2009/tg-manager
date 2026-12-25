@@ -1195,6 +1195,52 @@ async def api_get_message_media(
     return StreamingResponse(byte_iter, media_type=mime, headers=headers)
 
 
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/sender-avatar")
+async def api_message_sender_avatar(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        sender_id = await tg_chat.get_message_sender_id(client, chat_id, msg_id)
+        if sender_id is None:
+            return Response(status_code=404)
+        data = await tg_media.get_avatar_bytes(client, account_id, sender_id)
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception:
+        return Response(status_code=404)
+    if not data:
+        return Response(status_code=404)
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=600"},
+    )
+
+
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/sender-info")
+async def api_message_sender_info(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.get_message_sender_info(client, chat_id, msg_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
 @app.websocket("/api/ws/status")
 async def ws_status(websocket: WebSocket):
     settings: Settings = websocket.app.state.settings

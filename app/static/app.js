@@ -165,6 +165,105 @@
     container.appendChild(img);
   }
 
+  function populateSenderAvatar(container, accountId, chatId, msgId, displayName, extraClass) {
+    if (!container) return;
+    container.className = `tg-avatar${extraClass ? " " + extraClass : ""} ${avatarPalette(displayName)}`;
+    container.innerHTML = "";
+    const initSpan = document.createElement("span");
+    initSpan.className = "tg-avatar-initials";
+    initSpan.textContent = initials(displayName);
+    container.appendChild(initSpan);
+    if (!accountId || !chatId || !msgId) return;
+    const img = document.createElement("img");
+    img.className = "tg-avatar-img";
+    img.alt = "";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.onload = () => container.classList.add("has-photo");
+    img.onerror = () => {
+      container.classList.remove("has-photo");
+      img.remove();
+    };
+    img.src = `/api/accounts/${accountId}/dialogs/${chatId}/messages/${msgId}/sender-avatar`;
+    container.appendChild(img);
+  }
+
+  // ===== SENDER INFO MODAL (Group messages) =====
+  const senderInfoOverlay = document.getElementById("sender-info-overlay");
+  const senderModalAvatar = document.getElementById("sender-modal-avatar");
+  const senderModalName = document.getElementById("sender-modal-name");
+  const senderModalUsername = document.getElementById("sender-modal-username");
+  const senderModalNote = document.getElementById("sender-modal-note");
+  let activeSenderInfo = null;
+
+  function closeSenderInfoModal() {
+    if (senderInfoOverlay) senderInfoOverlay.hidden = true;
+    activeSenderInfo = null;
+  }
+
+  async function openSenderInfoModal(aid, chatId, m) {
+    if (!senderInfoOverlay || !aid || !chatId || !m) return;
+    const fallbackName = m.sender_name || "Người gửi";
+    activeSenderInfo = m.sender_id ? { id: m.sender_id, name: fallbackName, username: "" } : null;
+    if (senderModalAvatar) {
+      populateSenderAvatar(senderModalAvatar, aid, chatId, m.id, fallbackName, "tg-sender-modal-avatar");
+    }
+    if (senderModalName) senderModalName.textContent = fallbackName;
+    if (senderModalUsername) senderModalUsername.textContent = "Đang tải...";
+    if (senderModalNote) {
+      senderModalNote.textContent = "";
+      senderModalNote.hidden = true;
+    }
+    senderInfoOverlay.hidden = false;
+    try {
+      const info = await apiRequest(`/api/accounts/${aid}/dialogs/${chatId}/messages/${m.id}/sender-info`);
+      if (senderInfoOverlay.hidden) return;
+      activeSenderInfo = info;
+      if (senderModalName) senderModalName.textContent = info.name || fallbackName;
+      if (senderModalUsername) {
+        senderModalUsername.textContent = info.username ? `@${info.username}` : "";
+      }
+      if (senderModalAvatar && info.name) {
+        populateSenderAvatar(senderModalAvatar, aid, chatId, m.id, info.name, "tg-sender-modal-avatar");
+      }
+    } catch (err) {
+      if (senderInfoOverlay.hidden) return;
+      if (senderModalUsername) senderModalUsername.textContent = "";
+      if (senderModalNote) {
+        senderModalNote.textContent = err.message || "Không tải được thông tin người gửi.";
+        senderModalNote.hidden = false;
+      }
+    }
+  }
+
+  document.getElementById("btn-sender-modal-close")?.addEventListener("click", closeSenderInfoModal);
+  senderInfoOverlay?.addEventListener("click", (e) => {
+    if (e.target === senderInfoOverlay) closeSenderInfoModal();
+  });
+  document.getElementById("btn-sender-modal-msg")?.addEventListener("click", async () => {
+    if (!activeSenderInfo || !activeSenderInfo.id) {
+      if (senderModalNote) {
+        senderModalNote.textContent = "Chưa có hội thoại, hãy tìm trong Danh bạ";
+        senderModalNote.hidden = false;
+      }
+      return;
+    }
+    const existing = cachedDialogs.find((d) => d.id === activeSenderInfo.id);
+    if (existing) {
+      closeSenderInfoModal();
+      await openDialog(existing);
+    } else {
+      if (senderModalNote) {
+        senderModalNote.textContent = "Chưa có hội thoại, hãy tìm trong Danh bạ";
+        senderModalNote.hidden = false;
+      }
+      toast("Chưa có hội thoại, hãy tìm trong Danh bạ");
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && senderInfoOverlay && !senderInfoOverlay.hidden) closeSenderInfoModal();
+  });
+
   // ===== FULL-SCREEN MEDIA LIGHTBOX (blob tạm trong RAM, tự revoke khi đóng) =====
   const lightboxOverlay = document.getElementById("media-lightbox-overlay");
   const lightboxTitle = document.getElementById("lightbox-title");
@@ -835,6 +934,7 @@
         renderBotKeyboard(null);
         return;
       }
+      const isGroupChat = Boolean(currentDialog.type && currentDialog.type !== "user");
       let lastIncomingKeyboard = null;
       let lastDateLabel = "";
       msgs.forEach((m) => {
@@ -846,8 +946,21 @@
           sep.textContent = dLabel;
           messagesListEl.appendChild(sep);
         }
+        const showGroupSender = isGroupChat && !m.out;
+        const senderDisplay = m.sender_name || (currentDialog.type === "channel" ? currentDialog.title : "Thành viên");
         const bubble = document.createElement("div");
         bubble.className = `tg-bubble${m.out ? " is-out" : ""}`;
+
+        if (showGroupSender) {
+          const senderEl = document.createElement("div");
+          senderEl.className = `tg-sender-name ${avatarPalette(senderDisplay)}`;
+          senderEl.textContent = senderDisplay;
+          senderEl.onclick = (e) => {
+            e.stopPropagation();
+            openSenderInfoModal(aid, currentDialog.id, m);
+          };
+          bubble.appendChild(senderEl);
+        }
 
         renderMessageBubbleMedia(bubble, aid, currentDialog.id, m);
 
@@ -952,7 +1065,21 @@
 
         bubble.appendChild(acts);
         bubble.onclick = () => { acts.hidden = !acts.hidden; };
-        messagesListEl.appendChild(bubble);
+        if (showGroupSender) {
+          const row = document.createElement("div");
+          row.className = "tg-msg-row";
+          const av = document.createElement("div");
+          populateSenderAvatar(av, aid, currentDialog.id, m.id, senderDisplay, "tg-msg-avatar");
+          av.title = senderDisplay;
+          av.onclick = (e) => {
+            e.stopPropagation();
+            openSenderInfoModal(aid, currentDialog.id, m);
+          };
+          row.append(av, bubble);
+          messagesListEl.appendChild(row);
+        } else {
+          messagesListEl.appendChild(bubble);
+        }
       });
       messagesListEl.scrollTop = messagesListEl.scrollHeight;
       renderBotKeyboard(lastIncomingKeyboard);

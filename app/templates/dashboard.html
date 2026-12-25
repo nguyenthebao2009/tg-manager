@@ -495,6 +495,22 @@
       </div>
     </div>
 
+    <!-- Sender Info Modal (group message sender card) -->
+    <div class="tg-modal-overlay" id="sender-info-overlay" hidden>
+      <div class="tg-modal tg-sender-modal" role="dialog" aria-label="Thông tin người gửi">
+        <div class="tg-sender-modal-body">
+          <div class="tg-avatar tg-sender-modal-avatar" id="sender-modal-avatar">TG</div>
+          <div class="tg-sender-modal-name" id="sender-modal-name">Đang tải...</div>
+          <div class="tg-sender-modal-user" id="sender-modal-username"></div>
+          <div class="tg-sender-modal-note" id="sender-modal-note" hidden></div>
+        </div>
+        <div class="tg-modal-actions">
+          <button type="button" id="btn-sender-modal-close">Đóng</button>
+          <button type="button" id="btn-sender-modal-msg">Nhắn tin</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Full-screen Media Lightbox (blob in RAM, revoked on close) -->
     <div class="tg-lightbox-overlay" id="media-lightbox-overlay" hidden>
       <div class="tg-lightbox-bar">

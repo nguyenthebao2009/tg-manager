@@ -41,12 +41,15 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         media_label = "[Tệp]"
 
     sender_name = ""
+    sender_id = getattr(msg, "sender_id", None)
     sender = getattr(msg, "sender", None)
     if sender is not None:
         first = getattr(sender, "first_name", "") or ""
         last = getattr(sender, "last_name", "") or ""
         title = getattr(sender, "title", "") or ""
         sender_name = (f"{first} {last}".strip() or title).strip()
+        if sender_id is None:
+            sender_id = getattr(sender, "id", None)
 
     keyboard: list[list[str]] = []
     keyboard_remove = False
@@ -84,6 +87,7 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         "media_mime": media_mime,
         "media_size": media_size,
         "out": bool(msg.out),
+        "sender_id": int(sender_id) if isinstance(sender_id, int) else None,
         "sender_name": sender_name,
         "date": msg.date.isoformat() if msg.date else None,
         "pinned": bool(getattr(msg, "pinned", False)),
@@ -216,6 +220,13 @@ async def get_messages(
         kwargs["search"] = search.strip()
     msgs = await client.get_messages(entity, **kwargs)
     serialized = [_serialize_message(m) for m in msgs if m is not None]
+    if len(_msg_sender_cache) >= _MSG_SENDER_CACHE_MAX:
+        _msg_sender_cache.clear()
+    cid_int = int(chat_id)
+    client_key = id(client)
+    for item in serialized:
+        if isinstance(item.get("sender_id"), int):
+            _msg_sender_cache[(client_key, cid_int, int(item["id"]))] = item["sender_id"]
     serialized.reverse()
     return serialized
 
@@ -419,4 +430,55 @@ async def get_bot_menu_button(client: TelegramClient, chat_id: int) -> dict[str,
     if isinstance(res, types.BotMenuButtonCommands):
         return {"type": "commands", "text": "Menu", "url": ""}
     return {"type": "default", "text": "", "url": ""}
+
+
+# Bounded cache: (id(client), chat_id, msg_id) -> sender_id để tránh gọi get_messages lặp lại
+# khi load nhiều avatar người gửi trong cùng một nhóm.
+_msg_sender_cache: dict[tuple[int, int, int], int] = {}
+_MSG_SENDER_CACHE_MAX = 1500
+
+
+async def get_message_sender_id(
+    client: TelegramClient, chat_id: int, msg_id: int
+) -> int | None:
+    key = (id(client), int(chat_id), int(msg_id))
+    cached = _msg_sender_cache.get(key)
+    if cached is not None:
+        return cached
+    entity = await client.get_input_entity(chat_id)
+    msg = await client.get_messages(entity, ids=msg_id)
+    if msg is None:
+        return None
+    sender_id = getattr(msg, "sender_id", None)
+    if not isinstance(sender_id, int):
+        sender = getattr(msg, "sender", None)
+        sid = getattr(sender, "id", None)
+        sender_id = int(sid) if isinstance(sid, int) else None
+    if isinstance(sender_id, int):
+        if len(_msg_sender_cache) >= _MSG_SENDER_CACHE_MAX:
+            _msg_sender_cache.clear()
+        _msg_sender_cache[key] = sender_id
+    return sender_id
+
+
+async def get_message_sender_info(
+    client: TelegramClient, chat_id: int, msg_id: int
+) -> dict[str, Any]:
+    sender_id = await get_message_sender_id(client, chat_id, msg_id)
+    if sender_id is None:
+        raise FileNotFoundError("Không xác định được người gửi của tin nhắn này.")
+    ent = await client.get_entity(sender_id)
+    first = getattr(ent, "first_name", "") or ""
+    last = getattr(ent, "last_name", "") or ""
+    title = getattr(ent, "title", "") or ""
+    name = (f"{first} {last}".strip() or title).strip() or "Không tên"
+    username = getattr(ent, "username", "") or ""
+    return {
+        "id": int(getattr(ent, "id", sender_id)),
+        "name": name,
+        "username": username,
+        "is_bot": bool(getattr(ent, "bot", False)),
+        "is_channel": bool(isinstance(ent, types.Channel)),
+    }
+
 
