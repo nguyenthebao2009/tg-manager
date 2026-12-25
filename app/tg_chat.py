@@ -123,11 +123,19 @@ async def list_dialogs(
         elif d.is_group:
             chat_type = "group"
 
+        ent = getattr(d, "entity", None)
+        username = getattr(ent, "username", "") or ""
+        members = getattr(ent, "participants_count", None)
+        is_bot = bool(getattr(ent, "bot", False))
+
         items.append(
             {
                 "id": int(d.id),
                 "title": title,
                 "type": chat_type,
+                "username": username,
+                "members_count": int(members) if isinstance(members, int) else None,
+                "is_bot": is_bot,
                 "unread_count": int(d.unread_count or 0),
                 "pinned": bool(getattr(d, "pinned", False)),
                 "archived": bool(d.archived),

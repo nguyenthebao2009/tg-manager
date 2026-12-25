@@ -82,9 +82,18 @@
             <div class="tg-search-wrap">
               <div class="tg-search-box">
                 <svg class="tg-search-ico"><use href="#ic-search"/></svg>
-                <input id="dialog-search" class="tg-search" type="text" placeholder="Tìm kiếm">
+                <input id="dialog-search" class="tg-search" type="text" placeholder="Tìm kiếm" autocomplete="off">
+                <button type="button" class="tg-search-clear" id="btn-clear-search" hidden title="Xoá tìm kiếm">✕</button>
               </div>
               <button type="button" class="tg-icon-btn" id="btn-refresh-dialogs" title="Tải lại"><svg><use href="#ic-refresh"/></svg></button>
+            </div>
+            <div id="search-recent-bar" class="tg-search-recent" hidden></div>
+            <div id="search-tabs-bar" class="tg-folders tg-search-tabs" hidden>
+              <button type="button" class="tg-folder-pill active" data-search-tab="chat">Chat</button>
+              <button type="button" class="tg-folder-pill" data-search-tab="channel">Kênh</button>
+              <button type="button" class="tg-folder-pill" data-search-tab="app">Ứng dụng</button>
+              <button type="button" class="tg-folder-pill" data-search-tab="post">Bài viết</button>
+              <button type="button" class="tg-folder-pill" data-search-tab="media">Media</button>
             </div>
             <div id="folders-bar" class="tg-folders">
               <button type="button" class="tg-folder-pill active" id="pill-inbox">Tất cả</button>

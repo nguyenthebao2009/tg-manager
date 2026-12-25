@@ -200,6 +200,30 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 2px var(--tg-blue)
   background: transparent !important; box-shadow: none !important; height: 100%;
 }
 .tg-search:focus { box-shadow: none !important; }
+.tg-search-clear {
+  border: none; background: transparent; color: var(--text-muted); font-size: 13px;
+  cursor: pointer; width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.tg-search-clear[hidden] { display: none; }
+.tg-search-recent {
+  display: flex; gap: 10px; padding: 8px 12px 10px; overflow-x: auto;
+  scrollbar-width: none; border-bottom: 1px solid var(--divider); flex-shrink: 0;
+}
+.tg-search-recent::-webkit-scrollbar { display: none; }
+.tg-search-recent[hidden] { display: none; }
+.tg-recent-chip {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: 58px; flex-shrink: 0; background: none; border: none; padding: 0; cursor: pointer;
+}
+.tg-recent-chip .tg-avatar { width: 46px; height: 46px; font-size: 15px; }
+.tg-recent-name {
+  font-size: 11px; color: var(--text); max-width: 58px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
+}
+.tg-search-tabs[hidden] { display: none; }
+.tg-search-match { font-weight: 800; color: var(--tg-blue-dark); }
+[data-theme="dark"] .tg-search-match { color: var(--tg-blue); }
 
 /* Folder tabs (Telegram underline style) */
 .tg-folders {

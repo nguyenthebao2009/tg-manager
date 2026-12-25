@@ -433,62 +433,170 @@
     } catch (_) {}
   }
 
+  const searchRecentBar = document.getElementById("search-recent-bar");
+  const searchTabsBar = document.getElementById("search-tabs-bar");
+  const btnClearSearch = document.getElementById("btn-clear-search");
+  let cachedDialogs = [];
+  let activeSearchTab = "chat";
+  let searchFocused = false;
+
+  function appendHighlightedText(el, text, query) {
+    const src = String(text || "");
+    const q = String(query || "").trim();
+    if (!q) {
+      el.textContent = src;
+      return;
+    }
+    const lowerSrc = src.toLowerCase();
+    const lowerQ = q.toLowerCase();
+    const idx = lowerSrc.indexOf(lowerQ);
+    if (idx === -1) {
+      el.textContent = src;
+      return;
+    }
+    el.appendChild(document.createTextNode(src.slice(0, idx)));
+    const mark = document.createElement("span");
+    mark.className = "tg-search-match";
+    mark.textContent = src.slice(idx, idx + q.length);
+    el.appendChild(mark);
+    el.appendChild(document.createTextNode(src.slice(idx + q.length)));
+  }
+
+  function formatMemberCount(n) {
+    if (!n || n <= 0) return "";
+    if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K TV`;
+    return `${n} TV`;
+  }
+
+  function renderDialogRow(aid, d, query, isSearchMode) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = `tg-dialog-row${currentDialog && currentDialog.id === d.id ? " is-selected" : ""}`;
+    row.onclick = () => openDialog(d);
+
+    const av = document.createElement("div");
+    populateAvatar(av, aid, d.id, d.title, "");
+
+    const main = document.createElement("div");
+    main.className = "tg-dialog-main";
+
+    const top = document.createElement("div");
+    top.className = "tg-dialog-top";
+    const title = document.createElement("div");
+    title.className = "tg-dialog-title";
+    if (d.muted) title.appendChild(document.createTextNode("🔕 "));
+    appendHighlightedText(title, d.title, isSearchMode ? query : "");
+    const time = document.createElement("div");
+    time.className = "tg-dialog-time";
+    time.textContent = isSearchMode && d.members_count
+      ? formatMemberCount(d.members_count)
+      : shortTime(d.last_date);
+    top.append(title, time);
+
+    const bottom = document.createElement("div");
+    bottom.className = "tg-dialog-bottom";
+    const prev = document.createElement("div");
+    prev.className = "tg-dialog-preview";
+    if (isSearchMode && d.username) {
+      prev.textContent = `@${d.username}`;
+    } else {
+      prev.textContent = d.last_message || "(trống)";
+    }
+    bottom.appendChild(prev);
+    if (!isSearchMode && d.unread_count > 0) {
+      const u = document.createElement("span");
+      u.className = `tg-unread${d.muted ? " is-muted" : ""}`;
+      u.textContent = String(d.unread_count);
+      bottom.appendChild(u);
+    }
+
+    main.append(top, bottom);
+    row.append(av, main);
+    return row;
+  }
+
+  function renderRecentAvatars() {
+    const aid = getActiveId();
+    if (!searchRecentBar) return;
+    searchRecentBar.innerHTML = "";
+    const top8 = cachedDialogs.slice(0, 8);
+    if (!aid || !top8.length) {
+      searchRecentBar.hidden = true;
+      return;
+    }
+    top8.forEach((d) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "tg-recent-chip";
+      chip.onclick = () => openDialog(d);
+      const av = document.createElement("div");
+      populateAvatar(av, aid, d.id, d.title, "");
+      const lbl = document.createElement("span");
+      lbl.className = "tg-recent-name";
+      lbl.textContent = d.title;
+      chip.append(av, lbl);
+      searchRecentBar.appendChild(chip);
+    });
+  }
+
+  function updateSearchUI() {
+    const aid = getActiveId();
+    const query = (dialogSearchEl?.value || "").trim();
+    if (btnClearSearch) btnClearSearch.hidden = !query && !searchFocused;
+
+    if (query) {
+      if (searchRecentBar) searchRecentBar.hidden = true;
+      if (searchTabsBar) searchTabsBar.hidden = false;
+      if (foldersBarEl) foldersBarEl.hidden = true;
+      if (!dialogsListEl) return;
+      dialogsListEl.innerHTML = "";
+      if (activeSearchTab !== "chat") {
+        dialogsListEl.innerHTML = '<p class="muted" style="padding:20px 14px;margin:0;text-align:center;">Chưa hỗ trợ tìm theo mục này</p>';
+        return;
+      }
+      const lower = query.toLowerCase();
+      const matches = cachedDialogs.filter((d) =>
+        (d.title || "").toLowerCase().includes(lower) ||
+        (d.username || "").toLowerCase().includes(lower)
+      );
+      if (!matches.length) {
+        dialogsListEl.innerHTML = '<p class="muted" style="padding:20px 14px;margin:0;text-align:center;">Không tìm thấy hội thoại khớp.</p>';
+        return;
+      }
+      matches.forEach((d) => dialogsListEl.appendChild(renderDialogRow(aid, d, query, true)));
+      return;
+    }
+
+    if (searchTabsBar) searchTabsBar.hidden = true;
+    if (foldersBarEl) foldersBarEl.hidden = false;
+    if (searchFocused && cachedDialogs.length) {
+      renderRecentAvatars();
+      if (searchRecentBar) searchRecentBar.hidden = false;
+    } else if (searchRecentBar) {
+      searchRecentBar.hidden = true;
+    }
+    if (!dialogsListEl) return;
+    dialogsListEl.innerHTML = "";
+    if (!cachedDialogs.length) {
+      dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Không có hội thoại nào.</p>';
+      return;
+    }
+    cachedDialogs.forEach((d) => dialogsListEl.appendChild(renderDialogRow(aid, d, "", false)));
+  }
+
   async function loadDialogs() {
     const aid = getActiveId();
     if (!dialogsListEl) return;
     hideAlert(chatAlert);
     if (!aid) {
+      cachedDialogs = [];
       dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Vào mục <strong>Hồ sơ</strong> để thêm/chọn tài khoản Telegram.</p>';
       return;
     }
-    const q = encodeURIComponent(dialogSearchEl?.value.trim() || "");
     try {
-      const data = await apiRequest(`/api/accounts/${aid}/dialogs?archived=${showArchived}&search=${q}&limit=40`);
-      dialogsListEl.innerHTML = "";
-      const dialogs = data.dialogs || [];
-      if (!dialogs.length) {
-        dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Không có hội thoại nào.</p>';
-        return;
-      }
-      dialogs.forEach((d) => {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = `tg-dialog-row${currentDialog && currentDialog.id === d.id ? " is-selected" : ""}`;
-        row.onclick = () => openDialog(d);
-
-        const av = document.createElement("div");
-        populateAvatar(av, aid, d.id, d.title, "");
-
-        const main = document.createElement("div");
-        main.className = "tg-dialog-main";
-
-        const top = document.createElement("div");
-        top.className = "tg-dialog-top";
-        const title = document.createElement("div");
-        title.className = "tg-dialog-title";
-        title.textContent = (d.muted ? "🔕 " : "") + d.title;
-        const time = document.createElement("div");
-        time.className = "tg-dialog-time";
-        time.textContent = shortTime(d.last_date);
-        top.append(title, time);
-
-        const bottom = document.createElement("div");
-        bottom.className = "tg-dialog-bottom";
-        const prev = document.createElement("div");
-        prev.className = "tg-dialog-preview";
-        prev.textContent = d.last_message || "(trống)";
-        bottom.appendChild(prev);
-        if (d.unread_count > 0) {
-          const u = document.createElement("span");
-          u.className = `tg-unread${d.muted ? " is-muted" : ""}`;
-          u.textContent = String(d.unread_count);
-          bottom.appendChild(u);
-        }
-
-        main.append(top, bottom);
-        row.append(av, main);
-        dialogsListEl.appendChild(row);
-      });
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs?archived=${showArchived}&limit=40`);
+      cachedDialogs = data.dialogs || [];
+      updateSearchUI();
     } catch (err) {
       showAlert(chatAlert, err.message, true);
     }
@@ -696,9 +804,31 @@
   }
 
   document.getElementById("btn-refresh-dialogs")?.addEventListener("click", loadDialogs);
+  dialogSearchEl?.addEventListener("focus", () => {
+    searchFocused = true;
+    updateSearchUI();
+  });
   dialogSearchEl?.addEventListener("input", () => {
-    clearTimeout(window._dlgTimer);
-    window._dlgTimer = setTimeout(loadDialogs, 300);
+    searchFocused = true;
+    updateSearchUI();
+  });
+  btnClearSearch?.addEventListener("click", () => {
+    if (dialogSearchEl) dialogSearchEl.value = "";
+    searchFocused = false;
+    activeSearchTab = "chat";
+    searchTabsBar?.querySelectorAll("[data-search-tab]").forEach((t) => {
+      t.classList.toggle("active", t.dataset.searchTab === "chat");
+    });
+    updateSearchUI();
+  });
+  searchTabsBar?.querySelectorAll("[data-search-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      activeSearchTab = tab.dataset.searchTab || "chat";
+      searchTabsBar.querySelectorAll("[data-search-tab]").forEach((t) => {
+        t.classList.toggle("active", t === tab);
+      });
+      updateSearchUI();
+    });
   });
   document.getElementById("btn-cancel-reply")?.addEventListener("click", () => {
     replyToMsgId = null;
