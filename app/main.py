@@ -42,7 +42,7 @@ from pydantic import BaseModel
 from telethon import TelegramClient
 from telethon.errors import FloodWaitError
 
-from app import tg_admin, tg_chat, tg_media
+from app import tg_admin, tg_chat, tg_contacts, tg_media
 from app.config import Settings, load_settings
 from app.db import Database
 from app.security import constant_time_equals, derive_fernet, verify_plain_password
@@ -959,6 +959,114 @@ async def api_reset_session(
         return await tg_admin.reset_authorization(client, int(auth_hash))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Mã phiên không hợp lệ.") from exc
+
+
+@app.get("/api/accounts/{account_id}/contacts")
+async def api_list_contacts(
+    account_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        return {"contacts": await tg_contacts.list_contacts(client)}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+class ImportContactPayload(BaseModel):
+    phone: str
+    first_name: str = ""
+    last_name: str = ""
+
+
+@app.post("/api/accounts/{account_id}/contacts")
+async def api_import_contact(
+    account_id: int,
+    payload: ImportContactPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_contacts.import_contact(
+            client, payload.phone, payload.first_name, payload.last_name
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/clear-history")
+async def api_clear_history(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        await tg_chat.clear_history(client, chat_id)
+        return {"status": "cleared"}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/leave")
+async def api_leave_chat(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.leave_chat(client, chat_id)
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+class ReportPayload(BaseModel):
+    reason: str = "spam"
+    message_ids: list[int] | None = None
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/report")
+async def api_report_peer(
+    account_id: int,
+    chat_id: int,
+    payload: ReportPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.report_peer(client, chat_id, payload.reason, payload.message_ids)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/bot-commands")
+async def api_bot_commands(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        return {"commands": await tg_chat.get_bot_commands(client, chat_id)}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
 @app.websocket("/api/ws/status")

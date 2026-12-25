@@ -5,6 +5,21 @@
   const csrfToken = csrfMeta ? csrfMeta.content : "";
   const ACTIVE_KEY = "tgm_active_account_id";
 
+  // Dark mode (Chế độ đêm)
+  const THEME_KEY = "tgm_theme";
+  function applyTheme(theme) {
+    if (theme === "dark") document.documentElement.setAttribute("data-theme", "dark");
+    else document.documentElement.removeAttribute("data-theme");
+  }
+  applyTheme(localStorage.getItem(THEME_KEY) || "light");
+  function toggleTheme() {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    localStorage.setItem(THEME_KEY, next);
+    applyTheme(next);
+  }
+  document.getElementById("btn-toggle-dark")?.addEventListener("click", () => { toggleTheme(); closeAllDropdowns(); });
+  document.getElementById("btn-toggle-dark-2")?.addEventListener("click", toggleTheme);
+
   const expiryEl = document.getElementById("session-expiry");
   if (expiryEl && expiryEl.dataset.iso) {
     const dt = new Date(expiryEl.dataset.iso);
@@ -29,10 +44,11 @@
       loadDialogs();
       loadFolders();
     } else if (name === "groups") {
-      loadManagedChats();
+      loadContacts();
     } else if (name === "settings") {
       loadProfile();
-      loadSessions();
+    } else if (name === "accounts") {
+      maybeShowPhoneReconfirm();
     }
   }
   navBtns.forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
@@ -90,6 +106,12 @@
   }
   function hideAlert(el) {
     if (el) el.hidden = true;
+  }
+  function avatarPalette(name) {
+    const s = String(name || "");
+    let hash = 0;
+    for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+    return `pal-${hash % 7}`;
   }
   function initials(name) {
     const parts = (name || "TG").trim().split(/\s+/);
@@ -309,6 +331,9 @@
   const replyBannerText = document.getElementById("reply-banner-text");
   const attachPanel = document.getElementById("attach-panel");
   const msgInput = document.getElementById("msg-input");
+  const chatSearchBar = document.getElementById("chat-search-bar");
+  const chatSearchInput = document.getElementById("chat-search-input");
+  const botCmdPopup = document.getElementById("bot-cmd-popup");
 
   let showArchived = false;
   let currentDialog = null;
@@ -373,7 +398,7 @@
         row.onclick = () => openDialog(d);
 
         const av = document.createElement("div");
-        av.className = "tg-avatar";
+        av.className = `tg-avatar ${avatarPalette(d.title)}`;
         av.textContent = initials(d.title);
 
         const main = document.createElement("div");
@@ -415,29 +440,71 @@
     currentDialog = d;
     replyToMsgId = null;
     if (replyBanner) replyBanner.hidden = true;
+    if (chatSearchBar) chatSearchBar.hidden = true;
+    if (chatSearchInput) chatSearchInput.value = "";
+    if (botCmdPopup) botCmdPopup.hidden = true;
     chatLayout?.classList.add("in-chat");
     if (activeChatTitle) activeChatTitle.textContent = d.title;
-    if (activeChatAvatar) activeChatAvatar.textContent = initials(d.title);
+    if (activeChatAvatar) {
+      activeChatAvatar.textContent = initials(d.title);
+      activeChatAvatar.className = `tg-avatar ${avatarPalette(d.title)}`;
+      activeChatAvatar.style.width = "38px";
+      activeChatAvatar.style.height = "38px";
+      activeChatAvatar.style.fontSize = "14px";
+    }
     if (activeChatMeta) activeChatMeta.textContent = `ID: ${d.id}${d.muted ? " · Đã tắt TB" : ""}`;
     await loadMessages();
   }
 
-  async function loadMessages() {
+  async function loadMessages(search) {
     const aid = getActiveId();
     if (!aid || !currentDialog || !messagesListEl) return;
     hideAlert(chatAlert);
     try {
-      const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35`);
+      const q = search ? `&search=${encodeURIComponent(search)}` : "";
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35${q}`);
       messagesListEl.innerHTML = "";
-      (data.messages || []).forEach((m) => {
+      const msgs = data.messages || [];
+      let lastIncomingKeyboard = null;
+      msgs.forEach((m) => {
         const bubble = document.createElement("div");
         bubble.className = `tg-bubble${m.out ? " is-out" : ""}`;
 
+        if (m.media_label === "[Tệp]" && (m.file_name || m.text)) {
+          const card = document.createElement("div");
+          card.className = "tg-file-card";
+          const ico = document.createElement("div");
+          ico.className = "tg-file-ico";
+          ico.textContent = "📄";
+          const info = document.createElement("div");
+          const fname = document.createElement("div");
+          fname.className = "tg-file-name";
+          fname.textContent = m.file_name || "Tệp đính kèm";
+          const fsub = document.createElement("div");
+          fsub.className = "tg-file-sub";
+          fsub.textContent = "Nhấn để tải xuống trong Telegram";
+          info.append(fname, fsub);
+          card.append(ico, info);
+          bubble.appendChild(card);
+        }
+
         const textDiv = document.createElement("div");
         const prefix = m.pinned ? "📌 " : "";
-        const media = m.media_label ? `${m.media_label} ` : "";
-        textDiv.textContent = `${prefix}${media}${m.text || ""}`.trim() || "(tin nhắn trống)";
-        bubble.appendChild(textDiv);
+        const media = m.media_label && m.media_label !== "[Tệp]" ? `${m.media_label} ` : "";
+        const bodyText = `${prefix}${media}${m.text || ""}`.trim();
+        if (bodyText) {
+          textDiv.textContent = bodyText;
+          bubble.appendChild(textDiv);
+        } else if (!m.media_label) {
+          textDiv.textContent = "(tin nhắn trống)";
+          bubble.appendChild(textDiv);
+        }
+
+        if (!m.out && m.keyboard && m.keyboard.length) {
+          lastIncomingKeyboard = m.keyboard;
+        } else if (m.out) {
+          lastIncomingKeyboard = null;
+        }
 
         if (m.reactions && m.reactions.length) {
           const rx = document.createElement("div");
@@ -523,9 +590,37 @@
         messagesListEl.appendChild(bubble);
       });
       messagesListEl.scrollTop = messagesListEl.scrollHeight;
+      renderBotKeyboard(lastIncomingKeyboard);
     } catch (err) {
       showAlert(chatAlert, err.message, true);
     }
+  }
+
+  // Custom reply-keyboard pill (ex: nút "Lấy Mã OTP" bot gửi kèm tin nhắn)
+  const botInlineActionEl = document.getElementById("bot-inline-action");
+  function renderBotKeyboard(labels) {
+    if (!botInlineActionEl) return;
+    botInlineActionEl.innerHTML = "";
+    if (!labels || !labels.length) {
+      botInlineActionEl.hidden = true;
+      return;
+    }
+    labels.forEach((label) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tg-pill-action";
+      b.textContent = label;
+      b.onclick = async () => {
+        const aid = getActiveId();
+        if (!aid || !currentDialog) return;
+        await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages`, {
+          method: "POST", body: { text: label, reply_to: null },
+        });
+        await loadMessages();
+      };
+      botInlineActionEl.appendChild(b);
+    });
+    botInlineActionEl.hidden = false;
   }
 
   document.getElementById("btn-refresh-dialogs")?.addEventListener("click", loadDialogs);
@@ -854,9 +949,367 @@
   }
   document.getElementById("btn-refresh-sessions")?.addEventListener("click", loadSessions);
 
+  // ===== DROPDOWN MENUS (header overflow + per-chat overflow) =====
+  function closeAllDropdowns() {
+    document.querySelectorAll(".tg-dropdown").forEach((d) => { d.hidden = true; });
+  }
+  function wireDropdown(btnId, dropdownId) {
+    const btn = document.getElementById(btnId);
+    const dd = document.getElementById(dropdownId);
+    if (!btn || !dd) return;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = dd.hidden;
+      closeAllDropdowns();
+      dd.hidden = !willOpen;
+    });
+  }
+  wireDropdown("btn-header-menu", "header-dropdown");
+  wireDropdown("btn-chat-menu", "chat-dropdown");
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".tg-menu-wrap")) closeAllDropdowns();
+  });
+  // Auto-close the dropdown after any item inside it is clicked.
+  document.querySelectorAll(".tg-dropdown").forEach((dd) => {
+    dd.addEventListener("click", (e) => {
+      if (e.target.closest(".tg-dropdown-item")) setTimeout(closeAllDropdowns, 0);
+    });
+  });
+
+  function toast(msg) {
+    showAlert(chatAlert, msg, false);
+    setTimeout(() => hideAlert(chatAlert), 2500);
+  }
+
+  document.getElementById("btn-goto-contacts")?.addEventListener("click", () => switchView("groups"));
+  document.getElementById("btn-call-toast")?.addEventListener("click", () => toast("Tính năng gọi thoại/video chưa được hỗ trợ."));
+  document.getElementById("btn-money-toast")?.addEventListener("click", () => toast("Ví Telegram Tiền chưa được hỗ trợ."));
+  document.getElementById("btn-new-group")?.addEventListener("click", () => {
+    switchView("settings");
+    const row = document.querySelector('[data-panel="panel-groups-admin"]');
+    row?.click();
+    setTimeout(() => document.getElementById("new-chat-title")?.focus(), 150);
+  });
+  document.getElementById("btn-saved-messages")?.addEventListener("click", async () => {
+    if (!myProfileId) await loadProfile();
+    if (!myProfileId) return toast("Chưa thể xác định tài khoản của bạn.");
+    switchView("chats");
+    await openDialog({ id: myProfileId, title: "Tin nhắn đã lưu", muted: false, archived: false });
+  });
+
+  // ===== CHAT OVERFLOW: search / report / clear history / leave =====
+  document.getElementById("btn-search-chat")?.addEventListener("click", () => {
+    if (!chatSearchBar) return;
+    chatSearchBar.hidden = !chatSearchBar.hidden;
+    if (!chatSearchBar.hidden) chatSearchInput?.focus();
+  });
+  chatSearchInput?.addEventListener("input", () => {
+    clearTimeout(window._chatSearchTimer);
+    window._chatSearchTimer = setTimeout(() => loadMessages(chatSearchInput.value.trim()), 300);
+  });
+  document.getElementById("btn-report-chat")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    if (!confirm(`Báo cáo "${currentDialog.title}" vì spam?`)) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/report`, { method: "POST", body: { reason: "spam" } });
+      toast("Đã gửi báo cáo.");
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+  document.getElementById("btn-clear-history")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    if (!confirm(`Xóa toàn bộ lịch sử với "${currentDialog.title}"? Không thể hoàn tác.`)) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/clear-history`, { method: "POST", body: {} });
+      await loadMessages();
+      toast("Đã xóa lịch sử.");
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+  document.getElementById("btn-leave-chat")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return;
+    if (!confirm(`Rời khỏi "${currentDialog.title}"?`)) return;
+    try {
+      await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/leave`, { method: "POST", body: {} });
+      chatLayout?.classList.remove("in-chat");
+      currentDialog = null;
+      await loadDialogs();
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    }
+  });
+
+  // ===== BOT COMMAND AUTOCOMPLETE ("/" trong khung soạn tin) =====
+  let botCommandsCache = [];
+  let botCommandsFetchedFor = null;
+  async function ensureBotCommands() {
+    const aid = getActiveId();
+    if (!aid || !currentDialog) return [];
+    if (botCommandsFetchedFor === currentDialog.id) return botCommandsCache;
+    try {
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/bot-commands`);
+      botCommandsCache = data.commands || [];
+      botCommandsFetchedFor = currentDialog.id;
+    } catch (_) {
+      botCommandsCache = [];
+    }
+    return botCommandsCache;
+  }
+  msgInput?.addEventListener("input", async () => {
+    const v = msgInput.value;
+    if (!botCmdPopup) return;
+    if (!v.startsWith("/")) { botCmdPopup.hidden = true; return; }
+    const cmds = await ensureBotCommands();
+    if (!cmds.length) { botCmdPopup.hidden = true; return; }
+    const needle = v.slice(1).toLowerCase();
+    const matches = cmds.filter((c) => c.command.toLowerCase().startsWith(needle));
+    if (!matches.length) { botCmdPopup.hidden = true; return; }
+    botCmdPopup.innerHTML = "";
+    matches.forEach((c) => {
+      const row = document.createElement("div");
+      row.className = "tg-cmd-item";
+      row.innerHTML = `<span class="cmd">/${c.command}</span><span class="desc">${c.description || ""}</span>`;
+      row.onclick = () => {
+        msgInput.value = `/${c.command} `;
+        botCmdPopup.hidden = true;
+        msgInput.focus();
+      };
+      botCmdPopup.appendChild(row);
+    });
+    botCmdPopup.hidden = false;
+  });
+  msgInput?.addEventListener("blur", () => {
+    setTimeout(() => { if (botCmdPopup) botCmdPopup.hidden = true; }, 150);
+  });
+
+  // ===== DANH BẠ (Contacts) =====
+  const contactsListEl = document.getElementById("contacts-list");
+  const contactsAlert = document.getElementById("contacts-alert");
+  const contactsSearchEl = document.getElementById("contacts-search");
+  let allContacts = [];
+
+  function renderContacts(list) {
+    if (!contactsListEl) return;
+    contactsListEl.innerHTML = "";
+    if (!list.length) {
+      contactsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Không có liên hệ nào.</p>';
+      return;
+    }
+    list.forEach((c) => {
+      const row = document.createElement("div");
+      row.className = "tg-contact-row";
+      const av = document.createElement("div");
+      av.className = `tg-avatar ${avatarPalette(c.name)}`;
+      av.style.width = "42px";
+      av.style.height = "42px";
+      av.style.fontSize = "15px";
+      av.textContent = initials(c.name);
+      const main = document.createElement("div");
+      main.style.minWidth = "0";
+      const name = document.createElement("div");
+      name.className = "tg-dialog-title";
+      name.textContent = c.name;
+      const sub = document.createElement("div");
+      sub.className = "tg-contact-sub";
+      sub.style.color = c.is_online ? "var(--tg-blue)" : "";
+      sub.textContent = c.username ? `@${c.username} · ${c.status_label}` : c.status_label;
+      main.append(name, sub);
+      row.append(av, main);
+      contactsListEl.appendChild(row);
+    });
+  }
+
+  async function loadContacts() {
+    const aid = getActiveId();
+    if (!contactsListEl) return;
+    hideAlert(contactsAlert);
+    if (!aid) {
+      contactsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Vào mục <strong>Hồ sơ</strong> để thêm/chọn tài khoản Telegram.</p>';
+      return;
+    }
+    contactsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Đang tải danh bạ...</p>';
+    try {
+      const data = await apiRequest(`/api/accounts/${aid}/contacts`);
+      allContacts = data.contacts || [];
+      renderContacts(allContacts);
+    } catch (err) {
+      showAlert(contactsAlert, err.message, true);
+      contactsListEl.innerHTML = "";
+    }
+  }
+  contactsSearchEl?.addEventListener("input", () => {
+    const needle = contactsSearchEl.value.trim().toLowerCase();
+    if (!needle) return renderContacts(allContacts);
+    renderContacts(allContacts.filter((c) => c.name.toLowerCase().includes(needle) || c.username.toLowerCase().includes(needle)));
+  });
+  document.getElementById("btn-contacts-invite")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid) return;
+    const phone = prompt("Số điện thoại người bạn muốn mời (kèm mã quốc gia):");
+    if (!phone) return;
+    const name = prompt("Tên hiển thị:", phone) || phone;
+    try {
+      await apiRequest(`/api/accounts/${aid}/contacts`, { method: "POST", body: { phone, first_name: name } });
+      showAlert(contactsAlert, "Đã thêm vào danh bạ.", false);
+      await loadContacts();
+    } catch (err) {
+      showAlert(contactsAlert, err.message, true);
+    }
+  });
+  document.getElementById("btn-contacts-calls")?.addEventListener("click", () => {
+    showAlert(contactsAlert, "Lịch sử cuộc gọi chưa được hỗ trợ (Telegram API không cung cấp qua Telethon).", true);
+  });
+
+  // ===== NESTED SETTINGS LIST (expand/collapse) =====
+  document.querySelectorAll(".tg-settings-row[data-panel]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const panel = document.getElementById(row.dataset.panel);
+      if (!panel) return;
+      const willOpen = panel.hidden;
+      document.querySelectorAll(".tg-settings-panel").forEach((p) => { p.hidden = true; });
+      panel.hidden = !willOpen;
+      if (!panel.hidden) {
+        if (row.dataset.panel === "panel-groups-admin") loadManagedChats();
+        if (row.dataset.panel === "panel-privacy") loadSessions();
+      }
+    });
+  });
+
+  // ===== SECURITY BANNER (new-login detection) & BIRTHDAY BANNER =====
+  const securityBanner = document.getElementById("security-banner");
+  const securityBannerText = document.getElementById("security-banner-text");
+  const birthdayBanner = document.getElementById("birthday-banner");
+  let pendingNewSessionHash = null;
+
+  function knownSessionsKey(aid) { return `tgm_known_sessions_${aid}`; }
+  async function checkNewSessions() {
+    const aid = getActiveId();
+    if (!aid || !securityBanner) return;
+    try {
+      const data = await apiRequest(`/api/accounts/${aid}/settings/sessions`);
+      const sessions = data.sessions || [];
+      const knownRaw = localStorage.getItem(knownSessionsKey(aid));
+      if (knownRaw === null) {
+        // Lần đầu: ghi nhận toàn bộ phiên hiện có là "đã biết", không cảnh báo hồi tố.
+        localStorage.setItem(knownSessionsKey(aid), JSON.stringify(sessions.map((s) => s.hash)));
+        return;
+      }
+      const known = new Set(JSON.parse(knownRaw));
+      const unknown = sessions.find((s) => !s.current && !known.has(s.hash));
+      if (unknown) {
+        pendingNewSessionHash = unknown.hash;
+        securityBannerText.textContent = `Chúng tôi phát hiện đăng nhập mới từ ${unknown.device_model || "thiết bị lạ"}${unknown.country ? ", " + unknown.country : ""}. Có phải bạn không?`;
+        securityBanner.hidden = false;
+      }
+    } catch (_) {}
+  }
+  document.getElementById("btn-security-yes")?.addEventListener("click", () => {
+    const aid = getActiveId();
+    if (aid && pendingNewSessionHash) {
+      const known = new Set(JSON.parse(localStorage.getItem(knownSessionsKey(aid)) || "[]"));
+      known.add(pendingNewSessionHash);
+      localStorage.setItem(knownSessionsKey(aid), JSON.stringify([...known]));
+    }
+    pendingNewSessionHash = null;
+    securityBanner.hidden = true;
+  });
+  document.getElementById("btn-security-no")?.addEventListener("click", async () => {
+    const aid = getActiveId();
+    if (!aid || !pendingNewSessionHash) { securityBanner.hidden = true; return; }
+    try {
+      await apiRequest(`/api/accounts/${aid}/settings/sessions/${pendingNewSessionHash}`, { method: "DELETE" });
+      const known = new Set(JSON.parse(localStorage.getItem(knownSessionsKey(aid)) || "[]"));
+      known.add(pendingNewSessionHash);
+      localStorage.setItem(knownSessionsKey(aid), JSON.stringify([...known]));
+      toast("Đã ngắt phiên lạ. Hãy đổi mật khẩu 2FA nếu nghi ngờ bị lộ tài khoản.");
+    } catch (err) {
+      showAlert(chatAlert, err.message, true);
+    } finally {
+      pendingNewSessionHash = null;
+      securityBanner.hidden = true;
+    }
+  });
+  document.getElementById("btn-close-birthday")?.addEventListener("click", () => {
+    localStorage.setItem("tgm_birthday_dismissed", "1");
+    if (birthdayBanner) birthdayBanner.hidden = true;
+  });
+  if (birthdayBanner && !localStorage.getItem("tgm_birthday_dismissed")) birthdayBanner.hidden = false;
+
+  // ===== PHONE RECONFIRM MODAL ("+84... vẫn là số của bạn?") =====
+  const phoneReconfirmOverlay = document.getElementById("phone-reconfirm-overlay");
+  const phoneReconfirmTitle = document.getElementById("phone-reconfirm-title");
+  function phoneReconfirmKey(aid) { return `tgm_phone_confirmed_${aid}`; }
+  async function maybeShowPhoneReconfirm() {
+    const aid = getActiveId();
+    if (!aid || !phoneReconfirmOverlay) return;
+    if (localStorage.getItem(phoneReconfirmKey(aid))) return;
+    try {
+      const data = await apiRequest("/api/accounts");
+      const acc = (data.accounts || []).find((a) => a.id === aid);
+      if (!acc) return;
+      phoneReconfirmTitle.textContent = `${acc.phone_masked} vẫn là số của bạn?`;
+      phoneReconfirmOverlay.hidden = false;
+    } catch (_) {}
+  }
+  document.getElementById("btn-phone-yes")?.addEventListener("click", () => {
+    const aid = getActiveId();
+    if (aid) localStorage.setItem(phoneReconfirmKey(aid), "1");
+    phoneReconfirmOverlay.hidden = true;
+  });
+  document.getElementById("btn-phone-no")?.addEventListener("click", () => {
+    const aid = getActiveId();
+    if (aid) localStorage.setItem(phoneReconfirmKey(aid), "1");
+    phoneReconfirmOverlay.hidden = true;
+    switchView("settings");
+    document.querySelector('[data-panel="panel-privacy"]')?.click();
+  });
+
+  // ===== PROFILE HEAD (Hồ sơ) + "my" tg_user_id cho Tin nhắn đã lưu =====
+  let myProfileId = null;
+  const profileBigAvatar = document.getElementById("profile-big-avatar");
+  const profileBigName = document.getElementById("profile-big-name");
+  document.getElementById("btn-quick-photo")?.addEventListener("click", () => {
+    switchView("settings");
+    document.querySelector('[data-panel="panel-account"]')?.click();
+    setTimeout(() => document.getElementById("avatar-file")?.focus(), 150);
+  });
+  document.getElementById("btn-quick-edit")?.addEventListener("click", () => {
+    switchView("settings");
+    document.querySelector('[data-panel="panel-account"]')?.click();
+    setTimeout(() => document.getElementById("pf-first")?.focus(), 150);
+  });
+  document.getElementById("btn-quick-settings")?.addEventListener("click", () => switchView("settings"));
+
+  loadProfile = async function patchedLoadProfile() {
+    const aid = getActiveId();
+    if (!aid) return;
+    try {
+      const p = await apiRequest(`/api/accounts/${aid}/settings/profile`);
+      myProfileId = p.id || myProfileId;
+      document.getElementById("pf-first").value = p.first_name || "";
+      document.getElementById("pf-last").value = p.last_name || "";
+      document.getElementById("pf-about").value = p.about || "";
+      const uEl = document.getElementById("pf-username");
+      if (uEl) uEl.value = p.username || "";
+      const fullName = `${p.first_name || ""} ${p.last_name || ""}`.trim() || "Tài khoản Telegram";
+      if (profileBigName) profileBigName.textContent = fullName;
+      if (profileBigAvatar) {
+        profileBigAvatar.textContent = initials(fullName);
+        profileBigAvatar.className = `tg-avatar tg-profile-avatar ${avatarPalette(fullName)}`;
+      }
+      checkNewSessions();
+    } catch (_) {}
+  };
+
   // Init
-  loadAccounts().then(() => {
+  loadAccounts().then((accounts) => {
     loadDialogs();
     loadFolders();
+    if (accounts.length) loadProfile();
   });
 })();

@@ -48,17 +48,36 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         title = getattr(sender, "title", "") or ""
         sender_name = (f"{first} {last}".strip() or title).strip()
 
+    keyboard: list[str] = []
+    markup = getattr(msg, "reply_markup", None)
+    if isinstance(markup, types.ReplyKeyboardMarkup):
+        for row in markup.rows:
+            for btn in row.buttons:
+                label = getattr(btn, "text", "")
+                if label:
+                    keyboard.append(label)
+
+    file_name = ""
+    if getattr(msg, "document", None):
+        for attr in getattr(msg.document, "attributes", []) or []:
+            fname = getattr(attr, "file_name", None)
+            if fname:
+                file_name = fname
+                break
+
     return {
         "id": int(msg.id),
         "chat_id": int(msg.chat_id) if msg.chat_id is not None else 0,
         "text": msg.message or "",
         "media_label": media_label,
+        "file_name": file_name,
         "out": bool(msg.out),
         "sender_name": sender_name,
         "date": msg.date.isoformat() if msg.date else None,
         "pinned": bool(getattr(msg, "pinned", False)),
         "reply_to_id": reply_to_id,
         "reactions": reactions_out,
+        "keyboard": keyboard,
     }
 
 
@@ -275,3 +294,82 @@ async def mark_read(
         await client.send_read_acknowledge(entity, max_id=max_id)
     else:
         await client.send_read_acknowledge(entity)
+
+
+async def clear_history(
+    client: TelegramClient, chat_id: int, revoke: bool = True
+) -> None:
+    """Xóa lịch sử trò chuyện (menu overflow 'Xóa lịch sử' trong Telegram)."""
+    entity = await client.get_input_entity(chat_id)
+    await client(
+        functions.messages.DeleteHistoryRequest(
+            peer=entity,
+            max_id=0,
+            revoke=revoke,
+        )
+    )
+
+
+async def leave_chat(client: TelegramClient, chat_id: int) -> dict[str, Any]:
+    """Rời nhóm/kênh, hoặc xoá cuộc trò chuyện riêng nếu là chat 1-1."""
+    entity = await client.get_entity(chat_id)
+    if isinstance(entity, (types.Channel,)):
+        await client(functions.channels.LeaveChannelRequest(channel=entity))
+        return {"status": "left_channel"}
+    if isinstance(entity, types.Chat):
+        me = await client.get_me()
+        await client(
+            functions.messages.DeleteChatUserRequest(chat_id=entity.id, user_id=me.id)
+        )
+        return {"status": "left_group"}
+    # Chat riêng (user) hoặc bot: không có khái niệm "rời", chỉ xoá lịch sử.
+    await clear_history(client, chat_id, revoke=False)
+    return {"status": "history_deleted"}
+
+
+async def report_peer(
+    client: TelegramClient,
+    chat_id: int,
+    reason: str = "spam",
+    message_ids: list[int] | None = None,
+) -> dict[str, Any]:
+    """Báo cáo hội thoại (spam/bạo lực/khiêu dâm/khác)."""
+    reasons = {
+        "spam": types.InputReportReasonSpam(),
+        "violence": types.InputReportReasonViolence(),
+        "porn": types.InputReportReasonPornography(),
+        "child_abuse": types.InputReportReasonChildAbuse(),
+        "other": types.InputReportReasonOther(),
+    }
+    entity = await client.get_input_entity(chat_id)
+    reason_obj = reasons.get(reason, types.InputReportReasonSpam())
+    try:
+        if message_ids:
+            await client(
+                functions.messages.ReportRequest(
+                    peer=entity,
+                    id=message_ids,
+                    reason=reason_obj,
+                    message="",
+                )
+            )
+        else:
+            await client(
+                functions.account.ReportPeerRequest(peer=entity, reason=reason_obj, message="")
+            )
+    except Exception as exc:
+        logger.warning("Báo cáo hội thoại thất bại: %s", exc.__class__.__name__)
+        raise RuntimeError("Không thể gửi báo cáo lúc này.") from exc
+    return {"status": "reported"}
+
+
+async def get_bot_commands(client: TelegramClient, chat_id: int) -> list[dict[str, str]]:
+    """Lấy danh sách lệnh (/start, /help...) do BotFather khai báo cho bot này,
+    dùng cho ô gợi ý tự động khi gõ '/' trong khung soạn tin (giống Telegram thật)."""
+    entity = await client.get_entity(chat_id)
+    if not getattr(entity, "bot", False):
+        return []
+    full = await client(functions.users.GetFullUserRequest(id=entity))
+    bot_info = getattr(getattr(full, "full_user", None), "bot_info", None)
+    commands = getattr(bot_info, "commands", None) or []
+    return [{"command": c.command, "description": c.description} for c in commands]
