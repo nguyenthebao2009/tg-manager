@@ -1065,6 +1065,16 @@
 
         bubble.appendChild(acts);
         bubble.onclick = () => { acts.hidden = !acts.hidden; };
+
+        const inlineEl = buildInlineKeyboard(aid, currentDialog.id, m);
+        let msgNode = bubble;
+        if (inlineEl) {
+          const col = document.createElement("div");
+          col.className = `tg-msg-col${m.out ? " is-out" : ""}`;
+          col.append(bubble, inlineEl);
+          msgNode = col;
+        }
+
         if (showGroupSender) {
           const row = document.createElement("div");
           row.className = "tg-msg-row";
@@ -1075,10 +1085,10 @@
             e.stopPropagation();
             openSenderInfoModal(aid, currentDialog.id, m);
           };
-          row.append(av, bubble);
+          row.append(av, msgNode);
           messagesListEl.appendChild(row);
         } else {
-          messagesListEl.appendChild(bubble);
+          messagesListEl.appendChild(msgNode);
         }
       });
       messagesListEl.scrollTop = messagesListEl.scrollHeight;
@@ -1086,6 +1096,67 @@
     } catch (err) {
       showAlert(chatAlert, err.message, true);
     }
+  }
+
+  // InlineKeyboardMarkup (nút gắn liền dưới từng tin nhắn cụ thể)
+  function buildInlineKeyboard(aid, chatId, m) {
+    const rows = m.inline_keyboard;
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const wrap = document.createElement("div");
+    wrap.className = "tg-inline-kb";
+    rows.forEach((row) => {
+      if (!Array.isArray(row) || !row.length) return;
+      const rowEl = document.createElement("div");
+      rowEl.className = "tg-inline-kb-row";
+      rowEl.style.gridTemplateColumns = `repeat(${row.length}, minmax(0, 1fr))`;
+      row.forEach((btn) => {
+        if (!btn || !btn.text) return;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tg-inline-kb-btn";
+        b.textContent = btn.text;
+        b.title = btn.text;
+        if (btn.type === "url") {
+          const ext = document.createElement("span");
+          ext.className = "tg-inline-kb-ext";
+          ext.textContent = "↗";
+          b.appendChild(ext);
+          b.onclick = (e) => {
+            e.stopPropagation();
+            if (btn.url && /^https?:\/\//i.test(btn.url)) {
+              window.open(btn.url, "_blank", "noopener,noreferrer");
+            } else {
+              toast("Liên kết không hợp lệ.");
+            }
+          };
+        } else if (btn.type === "callback") {
+          b.onclick = async (e) => {
+            e.stopPropagation();
+            b.disabled = true;
+            try {
+              const res = await apiRequest(
+                `/api/accounts/${aid}/dialogs/${chatId}/messages/${m.id}/callback`,
+                { method: "POST", body: { data: btn.data || "" } }
+              );
+              if (res && res.message) toast(res.message);
+              await loadMessages();
+            } catch (err) {
+              showAlert(chatAlert, err.message, true);
+            } finally {
+              b.disabled = false;
+            }
+          };
+        } else {
+          b.onclick = (e) => {
+            e.stopPropagation();
+            toast("Chưa hỗ trợ trong phiên bản web");
+          };
+        }
+        rowEl.appendChild(b);
+      });
+      if (rowEl.childElementCount) wrap.appendChild(rowEl);
+    });
+    return wrap.childElementCount ? wrap : null;
   }
 
   // Custom ReplyKeyboardMarkup GRID (giữ nguyên cấu trúc hàng/cột gốc từ bot)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -53,6 +54,7 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
 
     keyboard: list[list[str]] = []
     keyboard_remove = False
+    inline_keyboard: list[list[dict[str, str]]] = []
     markup = getattr(msg, "reply_markup", None)
     if isinstance(markup, types.ReplyKeyboardRemove):
         keyboard_remove = True
@@ -65,6 +67,35 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
                     row_labels.append(label)
             if row_labels:
                 keyboard.append(row_labels)
+    elif isinstance(markup, types.ReplyInlineMarkup):
+        for row in markup.rows:
+            row_btns: list[dict[str, str]] = []
+            for btn in row.buttons:
+                label = str(getattr(btn, "text", "") or "")
+                if not label:
+                    continue
+                if isinstance(btn, types.KeyboardButtonUrl):
+                    row_btns.append({
+                        "text": label,
+                        "type": "url",
+                        "url": str(getattr(btn, "url", "") or ""),
+                    })
+                elif isinstance(btn, types.KeyboardButtonCallback):
+                    raw_data = getattr(btn, "data", b"") or b""
+                    if isinstance(raw_data, str):
+                        raw_data = raw_data.encode("utf-8")
+                    row_btns.append({
+                        "text": label,
+                        "type": "callback",
+                        "data": base64.b64encode(bytes(raw_data)).decode("ascii"),
+                    })
+                elif isinstance(btn, types.KeyboardButtonSwitchInline):
+                    row_btns.append({
+                        "text": label,
+                        "type": "switch_inline",
+                    })
+            if row_btns:
+                inline_keyboard.append(row_btns)
 
     file_name = ""
     if getattr(msg, "document", None):
@@ -95,6 +126,7 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         "reactions": reactions_out,
         "keyboard": keyboard,
         "keyboard_remove": keyboard_remove,
+        "inline_keyboard": inline_keyboard,
     }
 
 
@@ -480,5 +512,24 @@ async def get_message_sender_info(
         "is_bot": bool(getattr(ent, "bot", False)),
         "is_channel": bool(isinstance(ent, types.Channel)),
     }
+
+
+async def click_inline_callback(
+    client: TelegramClient, chat_id: int, msg_id: int, data_b64: str
+) -> dict[str, Any]:
+    try:
+        raw_data = base64.b64decode(data_b64, validate=True)
+    except Exception as exc:
+        raise ValueError("Dữ liệu nút callback không hợp lệ.") from exc
+    entity = await client.get_input_entity(chat_id)
+    res = await client(
+        functions.messages.GetBotCallbackAnswerRequest(
+            peer=entity,
+            msg_id=msg_id,
+            data=raw_data,
+        )
+    )
+    return {"message": str(getattr(res, "message", "") or "")}
+
 
 

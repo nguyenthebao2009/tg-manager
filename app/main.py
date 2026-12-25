@@ -1241,6 +1241,31 @@ async def api_message_sender_info(
         raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
+class CallbackButtonPayload(BaseModel):
+    data: str
+
+
+@app.post("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/callback")
+async def api_message_callback(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    payload: CallbackButtonPayload,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    _require_csrf_header(request, session)
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.click_inline_callback(client, chat_id, msg_id, payload.data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Không thể xử lý nút bấm: {exc.__class__.__name__}") from exc
+
+
 @app.websocket("/api/ws/status")
 async def ws_status(websocket: WebSocket):
     settings: Settings = websocket.app.state.settings
