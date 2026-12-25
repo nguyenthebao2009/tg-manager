@@ -353,6 +353,49 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 2px var(--tg-blue)
 .tg-file-ico { width: 38px; height: 38px; border-radius: 50%; background: var(--tg-blue); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
 .tg-file-name { font-size: 13.5px; font-weight: 600; word-break: break-all; }
 .tg-file-sub { font-size: 11.5px; color: var(--text-muted); }
+.tg-media-chip {
+  display: inline-flex; align-items: center; gap: 7px; padding: 7px 11px;
+  border-radius: 12px; background: rgba(64, 167, 227, 0.12); color: var(--tg-blue-dark);
+  border: 1px solid rgba(64, 167, 227, 0.28); font-size: 13px; font-weight: 600;
+  cursor: pointer; margin-bottom: 4px; max-width: 100%;
+  transition: background-color 0.12s ease;
+}
+[data-theme="dark"] .tg-media-chip { color: var(--tg-blue); background: rgba(90, 176, 244, 0.16); }
+.tg-media-chip:hover { background: rgba(64, 167, 227, 0.22); }
+.tg-file-card.is-clickable { cursor: pointer; }
+.tg-file-card.is-clickable:hover { opacity: 0.85; }
+
+/* Full-screen Media Lightbox */
+.tg-lightbox-overlay {
+  position: fixed; inset: 0; z-index: 300;
+  background: rgba(0, 0, 0, 0.94); display: flex; flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.tg-lightbox-overlay[hidden] { display: none; }
+.tg-lightbox-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; background: rgba(0, 0, 0, 0.55); color: #fff; flex-shrink: 0;
+}
+.tg-lightbox-title {
+  font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tg-lightbox-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.tg-lightbox-close { color: #fff !important; font-size: 20px; }
+.tg-lightbox-stage {
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  padding: 14px; overflow: auto; min-height: 0;
+}
+.tg-lightbox-stage img,
+.tg-lightbox-stage video {
+  max-width: 100%; max-height: 100%; border-radius: 8px; object-fit: contain;
+}
+.tg-lightbox-stage audio { width: 100%; max-width: 420px; }
+.tg-lightbox-status { color: #e2e8f0; font-size: 14px; text-align: center; }
+.tg-lightbox-file-box {
+  background: rgba(255, 255, 255, 0.1); border-radius: 14px; padding: 22px 24px;
+  color: #fff; text-align: center; max-width: 340px;
+}
 .tg-msg-actions { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(0, 0, 0, 0.12); clear: both; }
 [data-theme="dark"] .tg-msg-actions { border-top-color: rgba(255, 255, 255, 0.12); }
 .tg-msg-act { border: none; background: rgba(64, 167, 227, 0.1); color: var(--tg-blue); font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 8px; cursor: pointer; }

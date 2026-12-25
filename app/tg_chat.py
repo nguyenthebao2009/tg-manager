@@ -68,12 +68,18 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
                 file_name = fname
                 break
 
+    file_obj = getattr(msg, "file", None)
+    media_mime = getattr(file_obj, "mime_type", None) or ""
+    media_size = int(getattr(file_obj, "size", 0) or 0) if file_obj is not None else 0
+
     return {
         "id": int(msg.id),
         "chat_id": int(msg.chat_id) if msg.chat_id is not None else 0,
         "text": msg.message or "",
         "media_label": media_label,
         "file_name": file_name,
+        "media_mime": media_mime,
+        "media_size": media_size,
         "out": bool(msg.out),
         "sender_name": sender_name,
         "date": msg.date.isoformat() if msg.date else None,

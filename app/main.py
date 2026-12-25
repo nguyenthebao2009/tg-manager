@@ -20,7 +20,7 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -106,6 +106,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        tg_media.cleanup_all_temp_files()
         await tg.disconnect_all()
         await db.close()
         logger.info("Ứng dụng đã dừng gọn gàng.")
@@ -1149,6 +1150,36 @@ async def api_bot_commands(
         raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/media")
+async def api_get_message_media(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    client = _require_client(request, account_id)
+    try:
+        byte_iter, mime, filename, size = await tg_media.download_message_media(
+            client=client,
+            chat_id=chat_id,
+            msg_id=msg_id,
+            session_key=session.token_hash,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+    headers = {
+        "Content-Disposition": f'inline; filename="{filename}"',
+        "Cache-Control": "private, no-store",
+    }
+    if size is not None:
+        headers["Content-Length"] = str(size)
+    return StreamingResponse(byte_iter, media_type=mime, headers=headers)
+
+
 @app.websocket("/api/ws/status")
 async def ws_status(websocket: WebSocket):
     settings: Settings = websocket.app.state.settings
@@ -1165,9 +1196,11 @@ async def ws_status(websocket: WebSocket):
 
     await websocket.accept()
     try:
-        await websocket.send_json({"type": "connected", "phase": 3})
+        await websocket.send_json({"type": "connected", "phase": 4})
         while True:
             await asyncio.sleep(30)
             await websocket.send_json({"type": "ping"})
     except WebSocketDisconnect:
         return
+    finally:
+        tg_media.cleanup_session_temp_files(session.token_hash)

@@ -495,6 +495,20 @@
       </div>
     </div>
 
+    <!-- Full-screen Media Lightbox (blob in RAM, revoked on close) -->
+    <div class="tg-lightbox-overlay" id="media-lightbox-overlay" hidden>
+      <div class="tg-lightbox-bar">
+        <div class="tg-lightbox-title" id="lightbox-title">Xem đa phương tiện</div>
+        <div class="tg-lightbox-actions">
+          <a class="btn btn-sm btn-primary" id="lightbox-download" download hidden>Tải xuống</a>
+          <button type="button" class="tg-icon-btn tg-lightbox-close" id="btn-close-lightbox" title="Đóng">✕</button>
+        </div>
+      </div>
+      <div class="tg-lightbox-stage" id="lightbox-stage">
+        <div class="tg-lightbox-status">Đang tải...</div>
+      </div>
+    </div>
+
     <nav class="tg-bottom-nav" aria-label="Điều hướng">
       <button type="button" class="tg-nav-btn is-active" data-view="chats"><span class="tg-nav-pill"><svg><use href="#ic-chat"/></svg></span><span>Chat</span></button>
       <button type="button" class="tg-nav-btn" data-view="groups"><span class="tg-nav-pill"><svg><use href="#ic-contacts"/></svg></span><span>Danh bạ</span></button>

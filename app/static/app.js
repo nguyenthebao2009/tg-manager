@@ -51,6 +51,7 @@
     if (headerTitleEl && viewTitles[name]) headerTitleEl.textContent = viewTitles[name];
     if (name !== "chats") {
       tgAppRoot?.classList.remove("in-chat");
+      closeMediaLightbox();
     }
     if (name === "chats") {
       loadDialogs();
@@ -163,6 +164,177 @@
     img.src = url;
     container.appendChild(img);
   }
+
+  // ===== FULL-SCREEN MEDIA LIGHTBOX (blob tạm trong RAM, tự revoke khi đóng) =====
+  const lightboxOverlay = document.getElementById("media-lightbox-overlay");
+  const lightboxTitle = document.getElementById("lightbox-title");
+  const lightboxStage = document.getElementById("lightbox-stage");
+  const lightboxDownload = document.getElementById("lightbox-download");
+  const VIEWABLE_MEDIA = new Set(["[Ảnh]", "[Video]", "[GIF]", "[Sticker]", "[Tin nhắn thoại]", "[Tệp]"]);
+  let currentLightboxBlobUrl = null;
+  let lightboxAbortCtrl = null;
+
+  function formatBytes(n) {
+    if (!n || n <= 0) return "";
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function closeMediaLightbox() {
+    if (lightboxAbortCtrl) {
+      lightboxAbortCtrl.abort();
+      lightboxAbortCtrl = null;
+    }
+    if (lightboxStage) {
+      lightboxStage.querySelectorAll("img, video, audio").forEach((el) => {
+        el.removeAttribute("src");
+        if (typeof el.load === "function") el.load();
+      });
+      lightboxStage.innerHTML = "";
+    }
+    if (currentLightboxBlobUrl) {
+      URL.revokeObjectURL(currentLightboxBlobUrl);
+      currentLightboxBlobUrl = null;
+    }
+    if (lightboxDownload) {
+      lightboxDownload.removeAttribute("href");
+      lightboxDownload.hidden = true;
+    }
+    if (lightboxOverlay) lightboxOverlay.hidden = true;
+  }
+
+  async function openMediaLightbox(aid, chatId, msg) {
+    if (!lightboxOverlay || !lightboxStage) return;
+    closeMediaLightbox();
+    const label = msg.file_name || msg.media_label || "Đa phương tiện";
+    if (lightboxTitle) lightboxTitle.textContent = label;
+    lightboxStage.innerHTML = '<div class="tg-lightbox-status">Đang tải tạm thời...</div>';
+    lightboxOverlay.hidden = false;
+
+    const controller = new AbortController();
+    lightboxAbortCtrl = controller;
+    try {
+      const resp = await fetch(
+        `/api/accounts/${aid}/dialogs/${chatId}/messages/${msg.id}/media`,
+        { signal: controller.signal }
+      );
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || "Không thể tải đa phương tiện.");
+      }
+      const blob = await resp.blob();
+      if (controller.signal.aborted) return;
+      const mime = blob.type || msg.media_mime || "application/octet-stream";
+      const blobUrl = URL.createObjectURL(blob);
+      currentLightboxBlobUrl = blobUrl;
+
+      if (lightboxDownload) {
+        lightboxDownload.href = blobUrl;
+        lightboxDownload.download = msg.file_name || `tg_msg_${msg.id}`;
+        lightboxDownload.hidden = false;
+      }
+
+      lightboxStage.innerHTML = "";
+      if (mime.startsWith("image/") || msg.media_label === "[Ảnh]" || msg.media_label === "[Sticker]") {
+        const img = document.createElement("img");
+        img.src = blobUrl;
+        img.alt = label;
+        lightboxStage.appendChild(img);
+      } else if (mime.startsWith("video/") || msg.media_label === "[Video]" || msg.media_label === "[GIF]") {
+        const vid = document.createElement("video");
+        vid.src = blobUrl;
+        vid.controls = true;
+        vid.autoplay = true;
+        vid.playsInline = true;
+        if (msg.media_label === "[GIF]") {
+          vid.loop = true;
+          vid.muted = true;
+        }
+        lightboxStage.appendChild(vid);
+      } else if (mime.startsWith("audio/") || msg.media_label === "[Tin nhắn thoại]") {
+        const aud = document.createElement("audio");
+        aud.src = blobUrl;
+        aud.controls = true;
+        aud.autoplay = true;
+        lightboxStage.appendChild(aud);
+      } else {
+        const box = document.createElement("div");
+        box.className = "tg-lightbox-file-box";
+        const p = document.createElement("div");
+        p.style.fontWeight = "700";
+        p.style.marginBottom = "8px";
+        p.textContent = label;
+        const sub = document.createElement("div");
+        sub.style.fontSize = "13px";
+        sub.style.opacity = "0.8";
+        sub.textContent = `${mime}${msg.media_size ? " · " + formatBytes(msg.media_size) : ""} — Bấm "Tải xuống" ở góc trên để lưu.`;
+        box.append(p, sub);
+        lightboxStage.appendChild(box);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      lightboxStage.innerHTML = "";
+      const st = document.createElement("div");
+      st.className = "tg-lightbox-status";
+      st.textContent = err.message || "Không thể mở tệp.";
+      lightboxStage.appendChild(st);
+    } finally {
+      if (lightboxAbortCtrl === controller) lightboxAbortCtrl = null;
+    }
+  }
+
+  function renderMessageBubbleMedia(bubble, aid, chatId, m) {
+    if (!m.media_label || !VIEWABLE_MEDIA.has(m.media_label)) return;
+    if (m.media_label === "[Tệp]") {
+      const card = document.createElement("div");
+      card.className = "tg-file-card is-clickable";
+      const ico = document.createElement("div");
+      ico.className = "tg-file-ico";
+      ico.textContent = "📄";
+      const info = document.createElement("div");
+      const fname = document.createElement("div");
+      fname.className = "tg-file-name";
+      fname.textContent = m.file_name || "Tệp đính kèm";
+      const fsub = document.createElement("div");
+      fsub.className = "tg-file-sub";
+      fsub.textContent = `${m.media_size ? formatBytes(m.media_size) + " · " : ""}Nhấn để xem / tải tạm`;
+      info.append(fname, fsub);
+      card.append(ico, info);
+      card.onclick = (e) => {
+        e.stopPropagation();
+        openMediaLightbox(aid, chatId, m);
+      };
+      bubble.appendChild(card);
+      return;
+    }
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "tg-media-chip";
+    const icons = {
+      "[Ảnh]": "🖼",
+      "[Video]": "🎬",
+      "[GIF]": "🎞",
+      "[Sticker]": "😊",
+      "[Tin nhắn thoại]": "🎙",
+    };
+    const sizeText = m.media_size ? ` · ${formatBytes(m.media_size)}` : "";
+    chip.textContent = `${icons[m.media_label] || "📎"} ${m.media_label.replace(/[\[\]]/g, "")}${sizeText} · Nhấn để xem`;
+    chip.onclick = (e) => {
+      e.stopPropagation();
+      openMediaLightbox(aid, chatId, m);
+    };
+    bubble.appendChild(chip);
+  }
+
+  document.getElementById("btn-close-lightbox")?.addEventListener("click", closeMediaLightbox);
+  lightboxOverlay?.addEventListener("click", (e) => {
+    if (e.target === lightboxOverlay || e.target === lightboxStage) closeMediaLightbox();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && lightboxOverlay && !lightboxOverlay.hidden) closeMediaLightbox();
+  });
+  window.addEventListener("beforeunload", closeMediaLightbox);
   function shortTime(iso) {
     if (!iso) return "";
     const d = new Date(iso);
@@ -397,6 +569,7 @@
     loadDialogs();
   });
   document.getElementById("btn-back-dialogs")?.addEventListener("click", () => {
+    closeMediaLightbox();
     chatLayout?.classList.remove("in-chat");
     tgAppRoot?.classList.remove("in-chat");
   });
@@ -656,28 +829,12 @@
         const bubble = document.createElement("div");
         bubble.className = `tg-bubble${m.out ? " is-out" : ""}`;
 
-        if (m.media_label === "[Tệp]" && (m.file_name || m.text)) {
-          const card = document.createElement("div");
-          card.className = "tg-file-card";
-          const ico = document.createElement("div");
-          ico.className = "tg-file-ico";
-          ico.textContent = "📄";
-          const info = document.createElement("div");
-          const fname = document.createElement("div");
-          fname.className = "tg-file-name";
-          fname.textContent = m.file_name || "Tệp đính kèm";
-          const fsub = document.createElement("div");
-          fsub.className = "tg-file-sub";
-          fsub.textContent = "Nhấn để tải xuống trong Telegram";
-          info.append(fname, fsub);
-          card.append(ico, info);
-          bubble.appendChild(card);
-        }
+        renderMessageBubbleMedia(bubble, aid, currentDialog.id, m);
 
         const textDiv = document.createElement("div");
         const prefix = m.pinned ? "📌 " : "";
-        const media = m.media_label && m.media_label !== "[Tệp]" ? `${m.media_label} ` : "";
-        const bodyText = `${prefix}${media}${m.text || ""}`.trim();
+        const unviewableMedia = m.media_label && !VIEWABLE_MEDIA.has(m.media_label) ? `${m.media_label} ` : "";
+        const bodyText = `${prefix}${unviewableMedia}${m.text || ""}`.trim();
         if (bodyText) {
           textDiv.textContent = bodyText;
           bubble.appendChild(textDiv);
