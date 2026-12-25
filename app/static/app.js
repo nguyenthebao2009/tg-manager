@@ -1240,6 +1240,14 @@
       renderBotKeyboard(lastIncomingKeyboard);
     } catch (err) {
       showAlert(chatAlert, err.message, true);
+      if (messagesListEl) {
+        messagesListEl.innerHTML = "";
+        const pill = document.createElement("div");
+        pill.className = "tg-empty-chat-pill";
+        pill.textContent = err.message || "Không tải được tin nhắn.";
+        messagesListEl.appendChild(pill);
+      }
+      renderBotKeyboard(null);
     }
   }
 

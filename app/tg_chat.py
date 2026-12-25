@@ -56,7 +56,9 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
     keyboard_remove = False
     inline_keyboard: list[list[dict[str, str]]] = []
     markup = getattr(msg, "reply_markup", None)
-    if isinstance(markup, types.ReplyKeyboardRemove):
+    # Trong Telethon/MTProto, constructor xoá ReplyKeyboardMarkup là ReplyKeyboardHide
+    # (không phải ReplyKeyboardRemove của Bot API).
+    if isinstance(markup, types.ReplyKeyboardHide):
         keyboard_remove = True
     elif isinstance(markup, types.ReplyKeyboardMarkup):
         for row in markup.rows:
@@ -113,21 +115,24 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
     forwarded_from = ""
     fwd = getattr(msg, "fwd_from", None)
     if fwd is not None:
-        fwd_name = getattr(fwd, "from_name", None)
-        if fwd_name:
-            forwarded_from = str(fwd_name).strip()
-        if not forwarded_from:
-            fwd_obj = getattr(msg, "forward", None)
-            if fwd_obj is not None:
-                f_chat = getattr(fwd_obj, "chat", None)
-                f_sender = getattr(fwd_obj, "sender", None)
-                if f_chat is not None:
-                    forwarded_from = str(getattr(f_chat, "title", "") or "").strip()
-                elif f_sender is not None:
-                    ff = getattr(f_sender, "first_name", "") or ""
-                    fl = getattr(f_sender, "last_name", "") or ""
-                    ft = getattr(f_sender, "title", "") or ""
-                    forwarded_from = (f"{ff} {fl}".strip() or ft).strip()
+        try:
+            fwd_name = getattr(fwd, "from_name", None)
+            if fwd_name:
+                forwarded_from = str(fwd_name).strip()
+            if not forwarded_from:
+                fwd_obj = getattr(msg, "forward", None)
+                if fwd_obj is not None:
+                    f_chat = getattr(fwd_obj, "chat", None)
+                    f_sender = getattr(fwd_obj, "sender", None)
+                    if f_chat is not None:
+                        forwarded_from = str(getattr(f_chat, "title", "") or "").strip()
+                    elif f_sender is not None:
+                        ff = getattr(f_sender, "first_name", "") or ""
+                        fl = getattr(f_sender, "last_name", "") or ""
+                        ft = getattr(f_sender, "title", "") or ""
+                        forwarded_from = (f"{ff} {fl}".strip() or ft).strip()
+        except Exception:
+            forwarded_from = ""
         if not forwarded_from:
             forwarded_from = "nguồn ẩn"
 
@@ -464,19 +469,22 @@ async def get_bot_commands(client: TelegramClient, chat_id: int) -> list[dict[st
 
 
 async def get_bot_menu_button(client: TelegramClient, chat_id: int) -> dict[str, str]:
-    """Lấy cấu hình nút menu thật của bot qua GetBotMenuButtonRequest.
-    Lưu ý: đối với nút BotMenuButton (web_app), frontend chỉ mở URL trong tab mới
-    thay vì nhúng Telegram Mini App WebView SDK đầy đủ (giải pháp đơn giản hoá)."""
+    """Lấy cấu hình nút menu thật của bot từ GetFullUserRequest -> bot_info.menu_button.
+    Lưu ý: bots.getBotMenuButton chỉ dành cho tài khoản bot (trả USER_BOT_REQUIRED với user),
+    nên user account phải đọc trường menu_button trong BotInfo.
+    Với BotMenuButton (web_app), frontend mở URL trong tab mới thay vì nhúng WebView SDK."""
     entity = await client.get_entity(chat_id)
     if not getattr(entity, "bot", False):
         return {"type": "default", "text": "", "url": ""}
     try:
-        res = await client(functions.bots.GetBotMenuButtonRequest(user_id=entity))
+        full = await client(functions.users.GetFullUserRequest(id=entity))
     except FloodWaitError:
         raise
     except Exception as exc:
-        logger.debug("Không lấy được BotMenuButton cho %s: %s", chat_id, exc.__class__.__name__)
+        logger.debug("Không lấy được BotInfo cho %s: %s", chat_id, exc.__class__.__name__)
         return {"type": "default", "text": "", "url": ""}
+    bot_info = getattr(getattr(full, "full_user", None), "bot_info", None)
+    res = getattr(bot_info, "menu_button", None)
     if isinstance(res, types.BotMenuButton):
         return {
             "type": "web_app",

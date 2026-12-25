@@ -546,6 +546,12 @@ async def api_get_messages(
         return {"messages": msgs}
     except FloodWaitError as exc:
         raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception as exc:
+        logger.exception("Lỗi khi tải tin nhắn cho chat_id=%s", chat_id)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Không thể tải tin nhắn ({exc.__class__.__name__}).",
+        ) from exc
 
 
 @app.post("/api/accounts/{account_id}/dialogs/{chat_id}/messages")
