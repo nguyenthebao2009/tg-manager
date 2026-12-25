@@ -707,10 +707,48 @@
 
   const searchRecentBar = document.getElementById("search-recent-bar");
   const searchTabsBar = document.getElementById("search-tabs-bar");
+  const searchHistoryBar = document.getElementById("search-history-bar");
   const btnClearSearch = document.getElementById("btn-clear-search");
   let cachedDialogs = [];
   let activeSearchTab = "chat";
   let searchFocused = false;
+  let searchDebounceTimer = null;
+  let searchReqSeq = 0;
+
+  function searchHistoryKey(aid) { return `tgm_search_history_${aid}`; }
+  function getSearchHistory(aid) {
+    if (!aid) return [];
+    try {
+      const raw = JSON.parse(localStorage.getItem(searchHistoryKey(aid)) || "[]");
+      return Array.isArray(raw) ? raw.filter((s) => typeof s === "string" && s.trim()).slice(0, 10) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  function saveSearchHistory(aid, list) {
+    if (!aid) return;
+    localStorage.setItem(searchHistoryKey(aid), JSON.stringify(list.slice(0, 10)));
+  }
+  function addSearchHistory(query) {
+    const aid = getActiveId();
+    const q = String(query || "").trim();
+    if (!aid || q.length < 2) return;
+    const prev = getSearchHistory(aid).filter((item) => item.toLowerCase() !== q.toLowerCase());
+    prev.unshift(q);
+    saveSearchHistory(aid, prev);
+  }
+  function removeSearchHistoryItem(query) {
+    const aid = getActiveId();
+    if (!aid) return;
+    saveSearchHistory(aid, getSearchHistory(aid).filter((item) => item !== query));
+    renderSearchHistory();
+  }
+  function clearSearchHistory() {
+    const aid = getActiveId();
+    if (!aid) return;
+    localStorage.removeItem(searchHistoryKey(aid));
+    renderSearchHistory();
+  }
 
   function appendHighlightedText(el, text, query) {
     const src = String(text || "");
@@ -749,11 +787,31 @@
     return `${n} TV`;
   }
 
-  function renderDialogRow(aid, d, query, isSearchMode) {
+  function createSearchSectionBar(label, actionText, actionFn) {
+    const bar = document.createElement("div");
+    bar.className = "tg-search-section-bar";
+    const span = document.createElement("span");
+    span.textContent = label;
+    bar.appendChild(span);
+    if (actionText && actionFn) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tg-search-section-action";
+      btn.textContent = actionText;
+      btn.onclick = actionFn;
+      bar.appendChild(btn);
+    }
+    return bar;
+  }
+
+  function renderDialogRow(aid, d, query, isSearchMode, onOpenExtra) {
     const row = document.createElement("button");
     row.type = "button";
     row.className = `tg-dialog-row${currentDialog && currentDialog.id === d.id ? " is-selected" : ""}`;
-    row.onclick = () => openDialog(d);
+    row.onclick = () => {
+      if (onOpenExtra) onOpenExtra();
+      openDialog(d);
+    };
 
     const av = document.createElement("div");
     populateAvatar(av, aid, d.id, d.title, "");
@@ -767,6 +825,13 @@
     title.className = "tg-dialog-title";
     if (d.muted) title.appendChild(document.createTextNode("🔕 "));
     appendHighlightedText(title, d.title, isSearchMode ? query : "");
+    if (d.verified) {
+      const ver = document.createElement("span");
+      ver.className = "tg-verified-dot";
+      ver.title = "Đã xác minh";
+      ver.textContent = "✓";
+      title.appendChild(ver);
+    }
     const time = document.createElement("div");
     time.className = "tg-dialog-time";
     time.textContent = isSearchMode && d.members_count
@@ -781,6 +846,11 @@
     if (isSearchMode && d.username) {
       prev.classList.add("is-username");
       appendHighlightedText(prev, `@${d.username}`, query.replace(/^@+/, ""));
+      if (d.is_bot) prev.appendChild(document.createTextNode(" · bot"));
+    } else if (isSearchMode && d.type === "channel") {
+      prev.textContent = "Kênh công khai";
+    } else if (isSearchMode && d.type === "group") {
+      prev.textContent = "Nhóm";
     } else {
       prev.textContent = d.last_message || "(trống)";
     }
@@ -795,6 +865,102 @@
     main.append(top, bottom);
     row.append(av, main);
     return row;
+  }
+
+  function renderGlobalMessageRow(aid, item, query) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "tg-dialog-row";
+    row.onclick = () => {
+      if (query) addSearchHistory(query);
+      openDialog(
+        {
+          id: item.chat_id,
+          title: item.chat_title || "Hội thoại",
+          type: item.chat_type || "user",
+          username: item.chat_username || "",
+          muted: false,
+          archived: false,
+        },
+        item.id
+      );
+    };
+
+    const av = document.createElement("div");
+    populateAvatar(av, aid, item.chat_id, item.chat_title || "Hội thoại", "");
+
+    const main = document.createElement("div");
+    main.className = "tg-dialog-main";
+
+    const top = document.createElement("div");
+    top.className = "tg-dialog-top";
+    const title = document.createElement("div");
+    title.className = "tg-dialog-title";
+    title.textContent = item.chat_title || "Hội thoại";
+    const time = document.createElement("div");
+    time.className = "tg-dialog-time";
+    time.textContent = formatDateSep(item.date) === "Hôm nay" ? shortTime(item.date) : formatDateSep(item.date);
+    top.append(title, time);
+
+    const snip = document.createElement("div");
+    snip.className = "tg-search-msg-snippet";
+    const prefix = item.sender_name && item.chat_type === "group" ? `${item.sender_name}: ` : "";
+    const raw = `${prefix}${item.media_label ? item.media_label + " " : ""}${item.text || ""}`.trim();
+    appendHighlightedText(snip, raw || "(trống)", query.replace(/^#+/, ""));
+
+    main.append(top, snip);
+    row.append(av, main);
+    return row;
+  }
+
+  function renderMediaSearchGrid(aid, items, query) {
+    if (!items.length) {
+      const p = document.createElement("p");
+      p.className = "tg-search-status";
+      p.textContent = "Không tìm thấy kết quả.";
+      dialogsListEl.appendChild(p);
+      return;
+    }
+    const grid = document.createElement("div");
+    grid.className = "tg-media-grid";
+    items.forEach((item) => {
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "tg-media-tile";
+      tile.title = `${item.chat_title || "Media"} · ${shortTime(item.date)}`;
+      tile.onclick = () => {
+        if (query) addSearchHistory(query);
+        openMediaLightbox(aid, item.chat_id, item);
+      };
+      const fallback = document.createElement("div");
+      fallback.className = "tg-media-tile-fallback";
+      fallback.textContent = item.media_kind === "video" ? "🎬" : "🖼";
+      tile.appendChild(fallback);
+
+      const img = document.createElement("img");
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.onload = () => { fallback.hidden = true; };
+      img.onerror = () => img.remove();
+      img.src = `/api/accounts/${aid}/dialogs/${item.chat_id}/messages/${item.id}/thumb`;
+      tile.appendChild(img);
+
+      if (item.chat_title) {
+        const ct = document.createElement("span");
+        ct.className = "tg-media-tile-chat";
+        ct.textContent = item.chat_title;
+        tile.appendChild(ct);
+      }
+      if (item.media_kind === "video") {
+        const badge = document.createElement("span");
+        badge.className = "tg-media-tile-badge";
+        badge.textContent = "▶ Video";
+        tile.appendChild(badge);
+      }
+      grid.appendChild(tile);
+    });
+    dialogsListEl.appendChild(grid);
   }
 
   function renderRecentAvatars() {
@@ -821,54 +987,321 @@
     });
   }
 
-  function updateSearchUI() {
+  function renderSearchHistory() {
+    if (!searchHistoryBar) return;
     const aid = getActiveId();
     const query = (dialogSearchEl?.value || "").trim();
-    if (btnClearSearch) btnClearSearch.hidden = !query && !searchFocused;
+    const history = getSearchHistory(aid);
+    searchHistoryBar.innerHTML = "";
+    if (!searchFocused || query || !history.length || activeSearchTab === "media" || activeSearchTab === "app") {
+      searchHistoryBar.hidden = true;
+      return;
+    }
+    searchHistoryBar.appendChild(createSearchSectionBar("Tìm kiếm gần đây", "Xoá tất cả", clearSearchHistory));
+    history.forEach((q) => {
+      const row = document.createElement("div");
+      row.className = "tg-search-history-row";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tg-search-history-btn";
+      btn.textContent = `🕘 ${q}`;
+      btn.onclick = () => {
+        if (!dialogSearchEl) return;
+        dialogSearchEl.value = q;
+        searchFocused = true;
+        updateSearchUI(true);
+      };
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "tg-search-history-del";
+      del.title = "Xoá mục này";
+      del.textContent = "✕";
+      del.onclick = () => removeSearchHistoryItem(q);
+      row.append(btn, del);
+      searchHistoryBar.appendChild(row);
+    });
+    searchHistoryBar.hidden = false;
+  }
 
-    if (query) {
-      if (searchRecentBar) searchRecentBar.hidden = true;
-      if (searchTabsBar) searchTabsBar.hidden = false;
-      if (foldersBarEl) foldersBarEl.hidden = true;
-      if (!dialogsListEl) return;
-      dialogsListEl.innerHTML = "";
-      if (activeSearchTab !== "chat") {
-        dialogsListEl.innerHTML = '<p class="muted" style="padding:20px 14px;margin:0;text-align:center;">Chưa hỗ trợ tìm theo mục này</p>';
-        return;
-      }
-      const lower = query.toLowerCase();
-      const userNeedle = lower.replace(/^@+/, "");
-      const matches = cachedDialogs.filter((d) =>
-        (d.title || "").toLowerCase().includes(lower) ||
-        (userNeedle && (d.username || "").toLowerCase().includes(userNeedle))
-      ).sort((a, b) => {
-        const aPre = (a.title || "").toLowerCase().startsWith(lower) ? 0 : 1;
-        const bPre = (b.title || "").toLowerCase().startsWith(lower) ? 0 : 1;
-        return aPre - bPre;
-      });
-      if (!matches.length) {
-        dialogsListEl.innerHTML = '<p class="muted" style="padding:20px 14px;margin:0;text-align:center;">Không tìm thấy hội thoại khớp.</p>';
-        return;
-      }
-      matches.forEach((d) => dialogsListEl.appendChild(renderDialogRow(aid, d, query, true)));
+  function renderAppTabNotice() {
+    if (!dialogsListEl) return;
+    dialogsListEl.innerHTML = "";
+    const card = document.createElement("div");
+    card.className = "tg-search-note-card";
+    const t = document.createElement("div");
+    t.className = "tg-search-note-title";
+    t.textContent = "Tìm kiếm Ứng dụng (Mini App) chưa khả dụng qua Telethon";
+    const body = document.createElement("div");
+    body.textContent = "Telethon 1.38.1 không cung cấp API tìm Mini App công khai theo từ khoá (bots.GetPopularAppBotsRequest chỉ có offset/limit để liệt kê bot phổ biến, không có tham số q; messages.GetBotAppRequest yêu cầu biết trước username bot và short_name). Bạn vẫn có thể tìm tên bot trực tiếp ở tab Chat.";
+    card.append(t, body);
+    dialogsListEl.appendChild(card);
+  }
+
+  function runRemoteSearch(aid, query, tab, seq) {
+    if (!dialogsListEl) return;
+    if (tab === "chat") {
+      if (query.length < 2) return;
+      const globalWrap = document.createElement("div");
+      const msgWrap = document.createElement("div");
+      globalWrap.appendChild(createSearchSectionBar("Toàn cầu"));
+      const gLoad = document.createElement("p");
+      gLoad.className = "tg-search-status";
+      gLoad.textContent = "Đang tìm kiếm toàn cầu...";
+      globalWrap.appendChild(gLoad);
+
+      msgWrap.appendChild(createSearchSectionBar("Tin nhắn"));
+      const mLoad = document.createElement("p");
+      mLoad.className = "tg-search-status";
+      mLoad.textContent = "Đang tìm nội dung tin nhắn...";
+      msgWrap.appendChild(mLoad);
+
+      dialogsListEl.append(globalWrap, msgWrap);
+      const localIds = new Set(cachedDialogs.map((d) => d.id));
+
+      apiRequest(`/api/accounts/${aid}/search/global?q=${encodeURIComponent(query)}&limit=20`)
+        .then((res) => {
+          if (seq !== searchReqSeq) return;
+          globalWrap.innerHTML = "";
+          globalWrap.appendChild(createSearchSectionBar("Toàn cầu"));
+          const items = (res.chats || []).filter((c) => !localIds.has(c.id));
+          if (!items.length) {
+            const p = document.createElement("p");
+            p.className = "tg-search-status";
+            p.textContent = "Không tìm thấy kết quả toàn cầu.";
+            globalWrap.appendChild(p);
+            return;
+          }
+          items.forEach((c) =>
+            globalWrap.appendChild(renderDialogRow(aid, c, query, true, () => addSearchHistory(query)))
+          );
+        })
+        .catch((err) => {
+          if (seq !== searchReqSeq) return;
+          globalWrap.innerHTML = "";
+          globalWrap.appendChild(createSearchSectionBar("Toàn cầu"));
+          const p = document.createElement("p");
+          p.className = "tg-search-status";
+          p.textContent = err.message || "Không thể tìm kiếm toàn cầu.";
+          globalWrap.appendChild(p);
+        });
+
+      apiRequest(`/api/accounts/${aid}/search/messages?q=${encodeURIComponent(query)}&limit=25`)
+        .then((res) => {
+          if (seq !== searchReqSeq) return;
+          msgWrap.innerHTML = "";
+          msgWrap.appendChild(createSearchSectionBar("Tin nhắn"));
+          const items = res.messages || [];
+          if (!items.length) {
+            const p = document.createElement("p");
+            p.className = "tg-search-status";
+            p.textContent = "Không tìm thấy tin nhắn khớp.";
+            msgWrap.appendChild(p);
+            return;
+          }
+          items.forEach((m) => msgWrap.appendChild(renderGlobalMessageRow(aid, m, query)));
+        })
+        .catch((err) => {
+          if (seq !== searchReqSeq) return;
+          msgWrap.innerHTML = "";
+          msgWrap.appendChild(createSearchSectionBar("Tin nhắn"));
+          const p = document.createElement("p");
+          p.className = "tg-search-status";
+          p.textContent = err.message || "Không thể tìm tin nhắn.";
+          msgWrap.appendChild(p);
+        });
       return;
     }
 
-    if (searchTabsBar) searchTabsBar.hidden = true;
-    if (foldersBarEl) foldersBarEl.hidden = false;
-    if (searchFocused && cachedDialogs.length) {
+    if (tab === "channel") {
+      const globalWrap = document.createElement("div");
+      globalWrap.appendChild(createSearchSectionBar("Kênh toàn cầu"));
+      const load = document.createElement("p");
+      load.className = "tg-search-status";
+      load.textContent = "Đang tìm kênh công khai...";
+      globalWrap.appendChild(load);
+      dialogsListEl.appendChild(globalWrap);
+      const localIds = new Set(cachedDialogs.map((d) => d.id));
+      apiRequest(`/api/accounts/${aid}/search/global?q=${encodeURIComponent(query)}&limit=25`)
+        .then((res) => {
+          if (seq !== searchReqSeq) return;
+          globalWrap.innerHTML = "";
+          globalWrap.appendChild(createSearchSectionBar("Kênh toàn cầu"));
+          const items = (res.chats || []).filter((c) => c.type === "channel" && !localIds.has(c.id));
+          if (!items.length) {
+            const p = document.createElement("p");
+            p.className = "tg-search-status";
+            p.textContent = "Không tìm thấy kênh phù hợp.";
+            globalWrap.appendChild(p);
+            return;
+          }
+          items.forEach((c) =>
+            globalWrap.appendChild(renderDialogRow(aid, c, query, true, () => addSearchHistory(query)))
+          );
+        })
+        .catch((err) => {
+          if (seq !== searchReqSeq) return;
+          globalWrap.innerHTML = "";
+          globalWrap.appendChild(createSearchSectionBar("Kênh toàn cầu"));
+          const p = document.createElement("p");
+          p.className = "tg-search-status";
+          p.textContent = err.message || "Không thể tìm kênh.";
+          globalWrap.appendChild(p);
+        });
+      return;
+    }
+
+    if (tab === "post") {
+      dialogsListEl.innerHTML = '<p class="tg-search-status">Đang tìm bài viết trong kênh...</p>';
+      apiRequest(`/api/accounts/${aid}/search/posts?q=${encodeURIComponent(query)}&limit=25`)
+        .then((res) => {
+          if (seq !== searchReqSeq) return;
+          dialogsListEl.innerHTML = "";
+          const items = res.messages || [];
+          if (!items.length) {
+            dialogsListEl.innerHTML = '<p class="tg-search-status">Không tìm thấy bài viết khớp.</p>';
+            return;
+          }
+          dialogsListEl.appendChild(createSearchSectionBar(query.startsWith("#") ? `Bài viết ${query}` : "Bài viết kênh"));
+          items.forEach((m) => dialogsListEl.appendChild(renderGlobalMessageRow(aid, m, query)));
+        })
+        .catch((err) => {
+          if (seq !== searchReqSeq) return;
+          dialogsListEl.innerHTML = "";
+          const p = document.createElement("p");
+          p.className = "tg-search-status";
+          p.textContent = err.message || "Không thể tìm bài viết kênh.";
+          dialogsListEl.appendChild(p);
+        });
+      return;
+    }
+
+    if (tab === "media") {
+      dialogsListEl.innerHTML = '<p class="tg-search-status">Đang tải ảnh/video...</p>';
+      apiRequest(`/api/accounts/${aid}/search/media?q=${encodeURIComponent(query)}&limit=36`)
+        .then((res) => {
+          if (seq !== searchReqSeq) return;
+          dialogsListEl.innerHTML = "";
+          renderMediaSearchGrid(aid, res.items || [], query);
+        })
+        .catch((err) => {
+          if (seq !== searchReqSeq) return;
+          dialogsListEl.innerHTML = "";
+          const p = document.createElement("p");
+          p.className = "tg-search-status";
+          p.textContent = err.message || "Không thể tải media.";
+          dialogsListEl.appendChild(p);
+        });
+    }
+  }
+
+  function updateSearchUI(immediate) {
+    const aid = getActiveId();
+    const query = (dialogSearchEl?.value || "").trim();
+    clearTimeout(searchDebounceTimer);
+    searchReqSeq += 1;
+    const seq = searchReqSeq;
+
+    if (btnClearSearch) btnClearSearch.hidden = !query && !searchFocused;
+    const inSearch = searchFocused || Boolean(query);
+
+    if (inSearch) {
+      if (searchTabsBar) searchTabsBar.hidden = false;
+      if (foldersBarEl) foldersBarEl.hidden = true;
+    } else {
+      if (searchTabsBar) searchTabsBar.hidden = true;
+      if (foldersBarEl) foldersBarEl.hidden = false;
+    }
+
+    if (searchFocused && !query && activeSearchTab !== "media" && activeSearchTab !== "app" && cachedDialogs.length) {
       renderRecentAvatars();
       if (searchRecentBar) searchRecentBar.hidden = false;
     } else if (searchRecentBar) {
       searchRecentBar.hidden = true;
     }
+    renderSearchHistory();
+
     if (!dialogsListEl) return;
+
+    if (inSearch && activeSearchTab === "app") {
+      renderAppTabNotice();
+      return;
+    }
+
+    if (inSearch && activeSearchTab === "media") {
+      if (!aid) {
+        dialogsListEl.innerHTML = '<p class="tg-search-status">Chưa chọn tài khoản Telegram.</p>';
+        return;
+      }
+      const delay = immediate ? 0 : 350;
+      dialogsListEl.innerHTML = '<p class="tg-search-status">Đang tải ảnh/video...</p>';
+      searchDebounceTimer = setTimeout(() => runRemoteSearch(aid, query, "media", seq), delay);
+      return;
+    }
+
+    if (query) {
+      dialogsListEl.innerHTML = "";
+      const lower = query.toLowerCase();
+      const userNeedle = lower.replace(/^@+/, "");
+
+      if (activeSearchTab === "chat" || activeSearchTab === "channel") {
+        const localSource = activeSearchTab === "channel"
+          ? cachedDialogs.filter((d) => d.type === "channel")
+          : cachedDialogs;
+        const matches = localSource.filter((d) =>
+          (d.title || "").toLowerCase().includes(lower) ||
+          (userNeedle && (d.username || "").toLowerCase().includes(userNeedle))
+        ).sort((a, b) => {
+          const aPre = (a.title || "").toLowerCase().startsWith(lower) ? 0 : 1;
+          const bPre = (b.title || "").toLowerCase().startsWith(lower) ? 0 : 1;
+          return aPre - bPre;
+        });
+
+        dialogsListEl.appendChild(
+          createSearchSectionBar(activeSearchTab === "channel" ? "Kênh của bạn" : "Hội thoại của bạn")
+        );
+        if (!matches.length) {
+          const p = document.createElement("p");
+          p.className = "tg-search-status";
+          p.textContent = "Không có kết quả trong danh sách hiện tại.";
+          dialogsListEl.appendChild(p);
+        } else {
+          matches.forEach((d) =>
+            dialogsListEl.appendChild(renderDialogRow(aid, d, query, true, () => addSearchHistory(query)))
+          );
+        }
+        if (aid && query.length >= 2) {
+          const delay = immediate ? 0 : 350;
+          searchDebounceTimer = setTimeout(() => {
+            if (seq === searchReqSeq) runRemoteSearch(aid, query, activeSearchTab, seq);
+          }, delay);
+        }
+        return;
+      }
+
+      if (activeSearchTab === "post") {
+        if (!aid) return;
+        const delay = immediate ? 0 : 350;
+        dialogsListEl.innerHTML = '<p class="tg-search-status">Đang tìm bài viết trong kênh...</p>';
+        searchDebounceTimer = setTimeout(() => runRemoteSearch(aid, query, "post", seq), delay);
+        return;
+      }
+      return;
+    }
+
+    if (inSearch && activeSearchTab === "post") {
+      dialogsListEl.innerHTML = '<p class="tg-search-status">Nhập từ khoá hoặc #hashtag để tìm bài viết trong kênh.</p>';
+      return;
+    }
+
     dialogsListEl.innerHTML = "";
-    if (!cachedDialogs.length) {
+    const filteredList = activeSearchTab === "channel" && inSearch
+      ? cachedDialogs.filter((d) => d.type === "channel")
+      : cachedDialogs;
+    if (!filteredList.length) {
       dialogsListEl.innerHTML = '<p class="muted" style="padding:14px;margin:0;">Không có hội thoại nào.</p>';
       return;
     }
-    cachedDialogs.forEach((d) => dialogsListEl.appendChild(renderDialogRow(aid, d, "", false)));
+    filteredList.forEach((d) => dialogsListEl.appendChild(renderDialogRow(aid, d, "", false)));
   }
 
   async function loadDialogs() {
@@ -889,7 +1322,7 @@
     }
   }
 
-  async function openDialog(d) {
+  async function openDialog(d, focusMsgId) {
     currentDialog = d;
     replyToMsgId = null;
     if (replyBanner) replyBanner.hidden = true;
@@ -919,7 +1352,7 @@
     if (aid && d.is_bot) {
       loadBotMenuConfig(aid, d.id);
     }
-    await loadMessages();
+    await loadMessages("", focusMsgId || 0);
   }
 
   const pinnedBanner = document.getElementById("pinned-banner");
@@ -1025,13 +1458,14 @@
     }
   }
 
-  async function loadMessages(search) {
+  async function loadMessages(search, aroundId) {
     const aid = getActiveId();
     if (!aid || !currentDialog || !messagesListEl) return;
     hideAlert(chatAlert);
     try {
       const q = search ? `&search=${encodeURIComponent(search)}` : "";
-      const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35${q}`);
+      const ar = aroundId ? `&around_id=${encodeURIComponent(aroundId)}` : "";
+      const data = await apiRequest(`/api/accounts/${aid}/dialogs/${currentDialog.id}/messages?limit=35${q}${ar}`);
       messagesListEl.innerHTML = "";
       const msgs = data.messages || [];
       updatePinnedBanner(msgs);
@@ -1236,7 +1670,11 @@
           messagesListEl.appendChild(msgNode);
         }
       });
-      messagesListEl.scrollTop = messagesListEl.scrollHeight;
+      if (aroundId) {
+        scrollToMessageId(aroundId);
+      } else {
+        messagesListEl.scrollTop = messagesListEl.scrollHeight;
+      }
       renderBotKeyboard(lastIncomingKeyboard);
     } catch (err) {
       showAlert(chatAlert, err.message, true);
@@ -1375,9 +1813,17 @@
     if (e.key === "Escape") {
       btnClearSearch?.click();
       dialogSearchEl.blur();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const q = (dialogSearchEl.value || "").trim();
+      if (q) addSearchHistory(q);
+      searchFocused = true;
+      updateSearchUI(true);
     }
   });
   btnClearSearch?.addEventListener("click", () => {
+    clearTimeout(searchDebounceTimer);
+    searchReqSeq += 1;
     if (dialogSearchEl) dialogSearchEl.value = "";
     searchFocused = false;
     activeSearchTab = "chat";
@@ -1392,7 +1838,7 @@
       searchTabsBar.querySelectorAll("[data-search-tab]").forEach((t) => {
         t.classList.toggle("active", t === tab);
       });
-      updateSearchUI();
+      updateSearchUI(true);
     });
   });
   document.getElementById("btn-cancel-reply")?.addEventListener("click", () => {

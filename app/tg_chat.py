@@ -5,10 +5,33 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from telethon import TelegramClient, functions, types
+from telethon import TelegramClient, functions, types, utils
 from telethon.errors import FloodWaitError
 
 logger = logging.getLogger(__name__)
+
+# Bounded cache: (id(client), signed_peer_id) -> InputPeer (hỗ trợ mở hội thoại từ kết quả tìm kiếm toàn cầu)
+_peer_cache: dict[tuple[int, int], Any] = {}
+_PEER_CACHE_MAX = 800
+
+
+def _remember_peer(client: TelegramClient, entity: Any) -> int | None:
+    try:
+        pid = int(utils.get_peer_id(entity))
+        inp = utils.get_input_peer(entity)
+    except Exception:
+        return None
+    if len(_peer_cache) >= _PEER_CACHE_MAX:
+        _peer_cache.clear()
+    _peer_cache[(id(client), pid)] = inp
+    return pid
+
+
+async def _resolve_peer(client: TelegramClient, chat_id: int) -> Any:
+    cached = _peer_cache.get((id(client), int(chat_id)))
+    if cached is not None:
+        return cached
+    return await client.get_input_entity(chat_id)
 
 
 def _serialize_message(msg: Any) -> dict[str, Any]:
@@ -272,10 +295,15 @@ async def get_messages(
     limit: int = 35,
     offset_id: int = 0,
     search: str = "",
+    around_id: int = 0,
 ) -> list[dict[str, Any]]:
-    entity = await client.get_input_entity(chat_id)
-    kwargs: dict[str, Any] = {"limit": max(1, min(limit, 80))}
-    if offset_id > 0:
+    entity = await _resolve_peer(client, chat_id)
+    safe_limit = max(1, min(limit, 80))
+    kwargs: dict[str, Any] = {"limit": safe_limit}
+    if around_id > 0:
+        kwargs["offset_id"] = around_id
+        kwargs["add_offset"] = -(safe_limit // 2)
+    elif offset_id > 0:
         kwargs["offset_id"] = offset_id
     if search.strip():
         kwargs["search"] = search.strip()
@@ -307,7 +335,7 @@ async def send_message(
         schedule_dt = datetime.fromisoformat(schedule_iso.replace("Z", "+00:00"))
         if schedule_dt.tzinfo is None:
             schedule_dt = schedule_dt.replace(tzinfo=timezone.utc)
-    entity = await client.get_input_entity(chat_id)
+    entity = await _resolve_peer(client, chat_id)
     msg = await client.send_message(
         entity,
         body,
@@ -562,6 +590,248 @@ async def click_inline_callback(
         )
     )
     return {"message": str(getattr(res, "message", "") or "")}
+
+
+def get_cached_peer(client: TelegramClient, chat_id: int) -> Any | None:
+    return _peer_cache.get((id(client), int(chat_id)))
+
+
+def _entity_summary(client: TelegramClient, ent: Any) -> dict[str, Any] | None:
+    pid = _remember_peer(client, ent)
+    if pid is None:
+        return None
+    if isinstance(ent, types.Channel):
+        chat_type = "channel" if not getattr(ent, "megagroup", False) else "group"
+        title = (getattr(ent, "title", "") or "").strip() or "Không tên"
+        members = getattr(ent, "participants_count", None)
+        return {
+            "id": pid,
+            "title": title,
+            "type": chat_type,
+            "username": getattr(ent, "username", "") or "",
+            "members_count": int(members) if isinstance(members, int) else None,
+            "is_bot": False,
+            "verified": bool(getattr(ent, "verified", False)),
+            "bot_has_main_app": False,
+            "archived": False,
+            "muted": False,
+        }
+    if isinstance(ent, types.Chat):
+        title = (getattr(ent, "title", "") or "").strip() or "Không tên"
+        members = getattr(ent, "participants_count", None)
+        return {
+            "id": pid,
+            "title": title,
+            "type": "group",
+            "username": "",
+            "members_count": int(members) if isinstance(members, int) else None,
+            "is_bot": False,
+            "verified": False,
+            "bot_has_main_app": False,
+            "archived": False,
+            "muted": False,
+        }
+    if isinstance(ent, types.User):
+        first = getattr(ent, "first_name", "") or ""
+        last = getattr(ent, "last_name", "") or ""
+        uname = getattr(ent, "username", "") or ""
+        title = (f"{first} {last}".strip() or uname or "Không tên").strip()
+        return {
+            "id": pid,
+            "title": title,
+            "type": "user",
+            "username": uname,
+            "members_count": None,
+            "is_bot": bool(getattr(ent, "bot", False)),
+            "verified": bool(getattr(ent, "verified", False)),
+            "bot_has_main_app": bool(getattr(ent, "bot_has_main_app", False)),
+            "archived": False,
+            "muted": False,
+        }
+    return None
+
+
+async def search_global_peers(
+    client: TelegramClient, query: str, limit: int = 20
+) -> list[dict[str, Any]]:
+    """Tầng 2: Tìm người dùng/kênh/nhóm công khai toàn cầu qua contacts.SearchRequest."""
+    q = query.strip().lstrip("@")
+    if len(q) < 2:
+        return []
+    safe_limit = max(1, min(limit, 30))
+    res = await client(functions.contacts.SearchRequest(q=q, limit=safe_limit))
+    entities: dict[int, Any] = {}
+    for u in getattr(res, "users", []) or []:
+        if not getattr(u, "deleted", False):
+            entities[int(utils.get_peer_id(u))] = u
+    for c in getattr(res, "chats", []) or []:
+        entities[int(utils.get_peer_id(c))] = c
+
+    seen: set[int] = set()
+    out: list[dict[str, Any]] = []
+    # Ưu tiên kết quả khớp toàn cục trong res.results rồi tới my_results
+    for group_attr in ("results", "my_results"):
+        for peer in getattr(res, group_attr, []) or []:
+            try:
+                pid = int(utils.get_peer_id(peer))
+            except Exception:
+                continue
+            if pid in seen:
+                continue
+            ent = entities.get(pid)
+            if ent is None:
+                continue
+            summary = _entity_summary(client, ent)
+            if summary:
+                seen.add(pid)
+                out.append(summary)
+    return out
+
+
+def _serialize_search_messages_result(
+    client: TelegramClient, res: Any
+) -> list[dict[str, Any]]:
+    peer_map: dict[int, dict[str, Any]] = {}
+    for u in getattr(res, "users", []) or []:
+        s = _entity_summary(client, u)
+        if s:
+            peer_map[s["id"]] = s
+    for c in getattr(res, "chats", []) or []:
+        s = _entity_summary(client, c)
+        if s:
+            peer_map[s["id"]] = s
+
+    out: list[dict[str, Any]] = []
+    for m in getattr(res, "messages", []) or []:
+        if m is None or not isinstance(m, types.Message):
+            continue
+        try:
+            chat_id = int(utils.get_peer_id(m.peer_id))
+        except Exception:
+            continue
+        chat_info = peer_map.get(chat_id, {"id": chat_id, "title": "Hội thoại", "type": "user", "username": ""})
+        media_label = ""
+        media_kind = ""
+        file_name = ""
+        media_size = 0
+        media_mime = ""
+        media = getattr(m, "media", None)
+        if isinstance(media, types.MessageMediaPhoto):
+            media_label = "[Ảnh]"
+            media_kind = "photo"
+        elif isinstance(media, types.MessageMediaDocument) and getattr(media, "document", None):
+            doc = media.document
+            media_mime = str(getattr(doc, "mime_type", "") or "")
+            media_size = int(getattr(doc, "size", 0) or 0)
+            attrs = getattr(doc, "attributes", []) or []
+            is_video = any(isinstance(a, types.DocumentAttributeVideo) for a in attrs)
+            is_gif = any(isinstance(a, types.DocumentAttributeAnimated) for a in attrs)
+            is_sticker = any(isinstance(a, types.DocumentAttributeSticker) for a in attrs)
+            is_voice = any(isinstance(a, types.DocumentAttributeAudio) and getattr(a, "voice", False) for a in attrs)
+            for a in attrs:
+                fn = getattr(a, "file_name", None)
+                if fn:
+                    file_name = str(fn)
+                    break
+            if is_gif:
+                media_label = "[GIF]"
+                media_kind = "gif"
+            elif is_video:
+                media_label = "[Video]"
+                media_kind = "video"
+            elif is_sticker:
+                media_label = "[Sticker]"
+                media_kind = "sticker"
+            elif is_voice:
+                media_label = "[Tin nhắn thoại]"
+                media_kind = "voice"
+            else:
+                media_label = "[Tệp]"
+                media_kind = "file"
+
+        sender_name = ""
+        if getattr(m, "from_id", None) is not None:
+            try:
+                spid = int(utils.get_peer_id(m.from_id))
+                sender_name = peer_map.get(spid, {}).get("title", "")
+            except Exception:
+                sender_name = ""
+
+        out.append({
+            "id": int(m.id),
+            "chat_id": chat_id,
+            "chat_title": chat_info.get("title", "Hội thoại"),
+            "chat_type": chat_info.get("type", "user"),
+            "chat_username": chat_info.get("username", ""),
+            "sender_name": sender_name,
+            "text": m.message or "",
+            "date": m.date.isoformat() if m.date else None,
+            "media_label": media_label,
+            "media_kind": media_kind,
+            "media_mime": media_mime,
+            "media_size": media_size,
+            "file_name": file_name,
+            "out": bool(getattr(m, "out", False)),
+        })
+    return out
+
+
+async def search_global_messages(
+    client: TelegramClient,
+    query: str,
+    limit: int = 25,
+    broadcasts_only: bool = False,
+    media_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Tầng 3: Tìm nội dung tin nhắn hoặc ảnh/video xuyên suốt nhiều hội thoại qua SearchGlobalRequest."""
+    q = query.strip()
+    if not media_only and not q:
+        return []
+    safe_limit = max(1, min(limit, 45))
+    msg_filter: Any = types.InputMessagesFilterPhotoVideo() if media_only else types.InputMessagesFilterEmpty()
+    res = await client(
+        functions.messages.SearchGlobalRequest(
+            q=q,
+            filter=msg_filter,
+            min_date=None,
+            max_date=None,
+            offset_rate=0,
+            offset_peer=types.InputPeerEmpty(),
+            offset_id=0,
+            limit=safe_limit,
+            broadcasts_only=True if broadcasts_only else None,
+        )
+    )
+    return _serialize_search_messages_result(client, res)
+
+
+async def search_channel_posts(
+    client: TelegramClient, query: str, limit: int = 25
+) -> list[dict[str, Any]]:
+    """Tìm bài viết trong kênh: hỗ trợ #hashtag công khai qua channels.SearchPostsRequest,
+    hoặc văn bản tự do trên các kênh đã tham gia qua SearchGlobalRequest(broadcasts_only=True)."""
+    q = query.strip()
+    if not q:
+        return []
+    safe_limit = max(1, min(limit, 35))
+    if q.startswith("#") and " " not in q and len(q) > 1:
+        tag = q.lstrip("#")
+        try:
+            res = await client(
+                functions.channels.SearchPostsRequest(
+                    hashtag=tag,
+                    offset_rate=0,
+                    offset_peer=types.InputPeerEmpty(),
+                    offset_id=0,
+                    limit=safe_limit,
+                )
+            )
+            return _serialize_search_messages_result(client, res)
+        except FloodWaitError:
+            raise
+        except Exception as exc:
+            logger.debug("SearchPostsRequest thất bại, fallback SearchGlobalRequest: %s", exc.__class__.__name__)
+    return await search_global_messages(client, q, limit=safe_limit, broadcasts_only=True)
 
 
 

@@ -141,6 +141,7 @@ async def download_message_media(
     chat_id: int,
     msg_id: int,
     session_key: str,
+    peer_override: Any | None = None,
 ) -> tuple[AsyncIterator[bytes], str, str, int | None]:
     """Tải media của 1 tin nhắn.
     - Ưu tiên RAM (<=20MB): không tạo file vật lý.
@@ -148,7 +149,7 @@ async def download_message_media(
       hoặc ngay khi WebSocket phiên ngắt kết nối.
     Trả về (async_byte_iterator, mime_type, safe_filename, size_bytes_or_none).
     """
-    entity = await client.get_input_entity(chat_id)
+    entity = peer_override if peer_override is not None else await client.get_input_entity(chat_id)
     msg = await client.get_messages(entity, ids=msg_id)
     if msg is None or not getattr(msg, "media", None):
         raise FileNotFoundError("Tin nhắn không chứa đa phương tiện.")
@@ -233,6 +234,58 @@ async def get_avatar_bytes(
     # Nếu không có ảnh, cache 404 trong thời gian ngắn hơn (5 phút) phòng người dùng mới đổi ảnh
     cache_ttl = ttl_seconds if raw is not None else min(ttl_seconds, 300)
     _avatar_cache[key] = (raw, now + cache_ttl)
+    return raw
+
+
+_THUMB_CACHE_TTL_SECONDS = 10 * 60
+_THUMB_CACHE_MAX_ITEMS = 200
+_thumb_cache: dict[tuple[int, int, int], tuple[bytes | None, float]] = {}
+
+
+def _prune_thumb_cache(now: float) -> None:
+    expired = [k for k, (_, exp) in _thumb_cache.items() if exp <= now]
+    for k in expired:
+        _thumb_cache.pop(k, None)
+    if len(_thumb_cache) > _THUMB_CACHE_MAX_ITEMS:
+        oldest = sorted(_thumb_cache.items(), key=lambda kv: kv[1][1])
+        for k, _ in oldest[: len(_thumb_cache) - _THUMB_CACHE_MAX_ITEMS]:
+            _thumb_cache.pop(k, None)
+
+
+async def get_message_thumb_bytes(
+    client: TelegramClient,
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    peer_override: Any | None = None,
+) -> bytes | None:
+    """Tải ảnh thu nhỏ (thumb) vào RAM với TTL cache cho lưới Media 3 cột."""
+    key = (account_id, chat_id, msg_id)
+    now = time.monotonic()
+    cached = _thumb_cache.get(key)
+    if cached is not None and cached[1] > now:
+        return cached[0]
+
+    entity = peer_override if peer_override is not None else await client.get_input_entity(chat_id)
+    msg = await client.get_messages(entity, ids=msg_id)
+    if msg is None or not getattr(msg, "media", None):
+        return None
+    raw: bytes | None = None
+    try:
+        # Ưu tiên thumb nhỏ nhất đủ nét cho ô vuông 120px, tránh tốn RAM
+        data = await client.download_media(msg, file=bytes, thumb=1)
+        if not data:
+            data = await client.download_media(msg, file=bytes, thumb=0)
+        if isinstance(data, (bytes, bytearray)) and 0 < len(data) <= 512 * 1024:
+            raw = bytes(data)
+    except FloodWaitError:
+        raise
+    except Exception as exc:
+        logger.debug("Không tải được thumb (%s, %s, %s): %s", account_id, chat_id, msg_id, exc.__class__.__name__)
+        raw = None
+
+    _prune_thumb_cache(now)
+    _thumb_cache[key] = (raw, now + (_THUMB_CACHE_TTL_SECONDS if raw is not None else 180))
     return raw
 
 

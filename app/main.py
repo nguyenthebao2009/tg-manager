@@ -537,12 +537,15 @@ async def api_get_messages(
     limit: int = 35,
     offset_id: int = 0,
     search: str = "",
+    around_id: int = 0,
     session: AdminSession = Depends(require_session),
 ):
     del session
     client = _require_client(request, account_id)
     try:
-        msgs = await tg_chat.get_messages(client, chat_id, limit=limit, offset_id=offset_id, search=search)
+        msgs = await tg_chat.get_messages(
+            client, chat_id, limit=limit, offset_id=offset_id, search=search, around_id=around_id
+        )
         return {"messages": msgs}
     except FloodWaitError as exc:
         raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
@@ -1186,6 +1189,7 @@ async def api_get_message_media(
             chat_id=chat_id,
             msg_id=msg_id,
             session_key=session.token_hash,
+            peer_override=tg_chat.get_cached_peer(client, chat_id),
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1270,6 +1274,113 @@ async def api_message_callback(
         raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Không thể xử lý nút bấm: {exc.__class__.__name__}") from exc
+
+
+@app.get("/api/accounts/{account_id}/search/global")
+async def api_search_global_peers(
+    account_id: int,
+    request: Request,
+    q: str = "",
+    limit: int = 20,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        chats = await tg_chat.search_global_peers(client, q, limit=limit)
+        return {"chats": chats}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception as exc:
+        logger.warning("search/global lỗi: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=400, detail=f"Không thể tìm kiếm toàn cầu ({exc.__class__.__name__}).") from exc
+
+
+@app.get("/api/accounts/{account_id}/search/messages")
+async def api_search_global_messages(
+    account_id: int,
+    request: Request,
+    q: str = "",
+    limit: int = 25,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        msgs = await tg_chat.search_global_messages(client, q, limit=limit)
+        return {"messages": msgs}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception as exc:
+        logger.warning("search/messages lỗi: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=400, detail=f"Không thể tìm nội dung tin nhắn ({exc.__class__.__name__}).") from exc
+
+
+@app.get("/api/accounts/{account_id}/search/media")
+async def api_search_global_media(
+    account_id: int,
+    request: Request,
+    q: str = "",
+    limit: int = 36,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        items = await tg_chat.search_global_messages(client, q, limit=limit, media_only=True)
+        return {"items": items}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception as exc:
+        logger.warning("search/media lỗi: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=400, detail=f"Không thể tìm media ({exc.__class__.__name__}).") from exc
+
+
+@app.get("/api/accounts/{account_id}/search/posts")
+async def api_search_channel_posts(
+    account_id: int,
+    request: Request,
+    q: str = "",
+    limit: int = 25,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        items = await tg_chat.search_channel_posts(client, q, limit=limit)
+        return {"messages": items}
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception as exc:
+        logger.warning("search/posts lỗi: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=400, detail=f"Không thể tìm bài viết kênh ({exc.__class__.__name__}).") from exc
+
+
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/thumb")
+async def api_message_thumb(
+    account_id: int,
+    chat_id: int,
+    msg_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        data = await tg_media.get_message_thumb_bytes(
+            client, account_id, chat_id, msg_id, peer_override=tg_chat.get_cached_peer(client, chat_id)
+        )
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception:
+        return Response(status_code=404)
+    if not data:
+        return Response(status_code=404)
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=600"},
+    )
 
 
 @app.websocket("/api/ws/status")
