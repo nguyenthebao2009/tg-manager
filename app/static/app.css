@@ -222,8 +222,11 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 2px var(--tg-blue)
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
 }
 .tg-search-tabs[hidden] { display: none; }
-.tg-search-match { font-weight: 800; color: var(--tg-blue-dark); }
-[data-theme="dark"] .tg-search-match { color: var(--tg-blue); }
+mark.tg-search-match, .tg-search-match {
+  background: transparent; padding: 0; font-weight: 800; color: var(--tg-blue-dark);
+}
+[data-theme="dark"] mark.tg-search-match, [data-theme="dark"] .tg-search-match { color: var(--tg-blue); }
+.tg-dialog-preview.is-username { color: var(--tg-blue); }
 
 /* Folder tabs (Telegram underline style) */
 .tg-folders {

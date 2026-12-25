@@ -622,17 +622,26 @@
     }
     const lowerSrc = src.toLowerCase();
     const lowerQ = q.toLowerCase();
-    const idx = lowerSrc.indexOf(lowerQ);
+    let start = 0;
+    let idx = lowerSrc.indexOf(lowerQ, start);
     if (idx === -1) {
       el.textContent = src;
       return;
     }
-    el.appendChild(document.createTextNode(src.slice(0, idx)));
-    const mark = document.createElement("span");
-    mark.className = "tg-search-match";
-    mark.textContent = src.slice(idx, idx + q.length);
-    el.appendChild(mark);
-    el.appendChild(document.createTextNode(src.slice(idx + q.length)));
+    while (idx !== -1) {
+      if (idx > start) {
+        el.appendChild(document.createTextNode(src.slice(start, idx)));
+      }
+      const mark = document.createElement("mark");
+      mark.className = "tg-search-match";
+      mark.textContent = src.slice(idx, idx + q.length);
+      el.appendChild(mark);
+      start = idx + q.length;
+      idx = lowerSrc.indexOf(lowerQ, start);
+    }
+    if (start < src.length) {
+      el.appendChild(document.createTextNode(src.slice(start)));
+    }
   }
 
   function formatMemberCount(n) {
@@ -671,7 +680,8 @@
     const prev = document.createElement("div");
     prev.className = "tg-dialog-preview";
     if (isSearchMode && d.username) {
-      prev.textContent = `@${d.username}`;
+      prev.classList.add("is-username");
+      appendHighlightedText(prev, `@${d.username}`, query.replace(/^@+/, ""));
     } else {
       prev.textContent = d.last_message || "(trống)";
     }
@@ -692,12 +702,12 @@
     const aid = getActiveId();
     if (!searchRecentBar) return;
     searchRecentBar.innerHTML = "";
-    const top8 = cachedDialogs.slice(0, 8);
-    if (!aid || !top8.length) {
+    const recent = cachedDialogs.slice(0, 10);
+    if (!aid || !recent.length) {
       searchRecentBar.hidden = true;
       return;
     }
-    top8.forEach((d) => {
+    recent.forEach((d) => {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "tg-recent-chip";
@@ -728,10 +738,15 @@
         return;
       }
       const lower = query.toLowerCase();
+      const userNeedle = lower.replace(/^@+/, "");
       const matches = cachedDialogs.filter((d) =>
         (d.title || "").toLowerCase().includes(lower) ||
-        (d.username || "").toLowerCase().includes(lower)
-      );
+        (userNeedle && (d.username || "").toLowerCase().includes(userNeedle))
+      ).sort((a, b) => {
+        const aPre = (a.title || "").toLowerCase().startsWith(lower) ? 0 : 1;
+        const bPre = (b.title || "").toLowerCase().startsWith(lower) ? 0 : 1;
+        return aPre - bPre;
+      });
       if (!matches.length) {
         dialogsListEl.innerHTML = '<p class="muted" style="padding:20px 14px;margin:0;text-align:center;">Không tìm thấy hội thoại khớp.</p>';
         return;
@@ -1004,6 +1019,12 @@
   dialogSearchEl?.addEventListener("input", () => {
     searchFocused = true;
     updateSearchUI();
+  });
+  dialogSearchEl?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      btnClearSearch?.click();
+      dialogSearchEl.blur();
+    }
   });
   btnClearSearch?.addEventListener("click", () => {
     if (dialogSearchEl) dialogSearchEl.value = "";
