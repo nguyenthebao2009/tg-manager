@@ -430,9 +430,10 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 2px var(--tg-blue)
 
 /* Bot Menu button (pill left of input) */
 .tg-bot-menu-btn {
-  border: none; border-radius: 999px; height: 36px; padding: 0 13px;
+  border: none; border-radius: 999px; height: 36px; padding: 0 13px; max-width: 155px;
   background: var(--tg-blue); color: #fff; font-size: 13px; font-weight: 700;
   display: inline-flex; align-items: center; justify-content: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   cursor: pointer; flex-shrink: 0; margin-bottom: 2px;
   transition: transform 0.1s ease, background-color 0.12s ease;
 }

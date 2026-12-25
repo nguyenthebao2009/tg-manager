@@ -783,11 +783,12 @@
     if (chatSearchInput) chatSearchInput.value = "";
     if (botCmdPopup) botCmdPopup.hidden = true;
     const btnBotMenuEl = document.getElementById("btn-bot-menu");
-    if (btnBotMenuEl) btnBotMenuEl.hidden = !d.is_bot;
+    if (btnBotMenuEl) btnBotMenuEl.hidden = true;
     const botMenuOverlayEl = document.getElementById("bot-menu-overlay");
     if (botMenuOverlayEl) botMenuOverlayEl.hidden = true;
     botCommandsCache = [];
     botCommandsFetchedFor = null;
+    botMenuState = { type: "default", text: "", url: "" };
     chatLayout?.classList.add("in-chat");
     tgAppRoot?.classList.add("in-chat");
     if (activeChatTitle) activeChatTitle.textContent = d.title;
@@ -798,6 +799,10 @@
       activeChatAvatar.style.fontSize = "14px";
     }
     if (activeChatMeta) activeChatMeta.textContent = `${d.type === "channel" ? "Kênh" : d.type === "group" ? "Nhóm" : "Trực tuyến"}${d.muted ? " · Đã tắt TB" : ""}`;
+    const aid = getActiveId();
+    if (aid && d.is_bot) {
+      loadBotMenuConfig(aid, d.id);
+    }
     await loadMessages();
   }
 
@@ -843,9 +848,11 @@
           bubble.appendChild(textDiv);
         }
 
-        if (!m.out && m.keyboard && m.keyboard.length) {
+        // ReplyKeyboardMarkup là bàn phím thường trực: chỉ thay thế khi có keyboard mới
+        // hoặc xoá khi gặp keyboard_remove=true (KHÔNG xoá khi gặp tin nhắn OUT).
+        if (m.keyboard && m.keyboard.length) {
           lastIncomingKeyboard = m.keyboard;
-        } else if (m.out) {
+        } else if (m.keyboard_remove) {
           lastIncomingKeyboard = null;
         }
 
@@ -1437,13 +1444,53 @@
     }
   });
 
-  // ===== BOT COMMAND AUTOCOMPLETE ("/") & MENU BOTTOM SHEET =====
+  // ===== BOT COMMAND AUTOCOMPLETE ("/") & MENU BUTTON / BOTTOM SHEET =====
   const botMenuBtn = document.getElementById("btn-bot-menu");
   const botMenuOverlay = document.getElementById("bot-menu-overlay");
   const botMenuList = document.getElementById("bot-menu-list");
   const botMenuTitle = document.getElementById("bot-menu-title");
   let botCommandsCache = [];
   let botCommandsFetchedFor = null;
+  let botMenuState = { type: "default", text: "", url: "" };
+
+  function renderBotMenuButton() {
+    if (!botMenuBtn) return;
+    if (botMenuState.type === "web_app" && botMenuState.url) {
+      botMenuBtn.textContent = botMenuState.text || "Mở App";
+      botMenuBtn.title = botMenuState.text || "Mở Web App";
+      botMenuBtn.hidden = false;
+      return;
+    }
+    if (botMenuState.type === "commands" && botCommandsCache.length > 0) {
+      botMenuBtn.textContent = botMenuState.text || "Menu";
+      botMenuBtn.title = "Menu lệnh bot";
+      botMenuBtn.hidden = false;
+      return;
+    }
+    botMenuBtn.hidden = true;
+  }
+
+  async function loadBotMenuConfig(aid, chatId) {
+    try {
+      const [menuRes, cmdRes] = await Promise.all([
+        apiRequest(`/api/accounts/${aid}/dialogs/${chatId}/menu-button`).catch(() => ({ type: "default", text: "", url: "" })),
+        apiRequest(`/api/accounts/${aid}/dialogs/${chatId}/bot-commands`).catch(() => ({ commands: [] })),
+      ]);
+      if (!currentDialog || currentDialog.id !== chatId) return;
+      botCommandsCache = cmdRes.commands || [];
+      botCommandsFetchedFor = chatId;
+      botMenuState = {
+        type: menuRes.type || "default",
+        text: menuRes.text || "",
+        url: menuRes.url || "",
+      };
+      renderBotMenuButton();
+    } catch (_) {
+      if (!currentDialog || currentDialog.id !== chatId) return;
+      botMenuState = { type: "default", text: "", url: "" };
+      renderBotMenuButton();
+    }
+  }
 
   function selectBotCommand(command) {
     if (!msgInput) return;
@@ -1468,7 +1515,18 @@
   }
 
   botMenuBtn?.addEventListener("click", async () => {
-    if (!botMenuOverlay || !botMenuList || !currentDialog) return;
+    if (!currentDialog) return;
+    // Giải pháp đơn giản hoá thay vì nhúng Telegram Mini App WebView SDK đầy đủ:
+    // mở URL của Web App trong tab trình duyệt mới.
+    if (botMenuState.type === "web_app" && botMenuState.url) {
+      if (/^https?:\/\//i.test(botMenuState.url)) {
+        window.open(botMenuState.url, "_blank", "noopener,noreferrer");
+      } else {
+        toast("URL Web App không hợp lệ.");
+      }
+      return;
+    }
+    if (botMenuState.type !== "commands" || !botMenuOverlay || !botMenuList) return;
     if (botMenuTitle) botMenuTitle.textContent = currentDialog.title || "Menu lệnh bot";
     botMenuList.innerHTML = '<p class="muted" style="padding:16px;margin:0;text-align:center;">Đang tải lệnh...</p>';
     botMenuOverlay.hidden = false;

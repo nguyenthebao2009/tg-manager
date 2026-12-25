@@ -1150,6 +1150,21 @@ async def api_bot_commands(
         raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
 
 
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/menu-button")
+async def api_bot_menu_button(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        return await tg_chat.get_bot_menu_button(client, chat_id)
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+
+
 @app.get("/api/accounts/{account_id}/dialogs/{chat_id}/messages/{msg_id}/media")
 async def api_get_message_media(
     account_id: int,

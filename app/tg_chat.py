@@ -49,8 +49,11 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         sender_name = (f"{first} {last}".strip() or title).strip()
 
     keyboard: list[list[str]] = []
+    keyboard_remove = False
     markup = getattr(msg, "reply_markup", None)
-    if isinstance(markup, types.ReplyKeyboardMarkup):
+    if isinstance(markup, types.ReplyKeyboardRemove):
+        keyboard_remove = True
+    elif isinstance(markup, types.ReplyKeyboardMarkup):
         for row in markup.rows:
             row_labels: list[str] = []
             for btn in row.buttons:
@@ -87,6 +90,7 @@ def _serialize_message(msg: Any) -> dict[str, Any]:
         "reply_to_id": reply_to_id,
         "reactions": reactions_out,
         "keyboard": keyboard,
+        "keyboard_remove": keyboard_remove,
     }
 
 
@@ -390,3 +394,29 @@ async def get_bot_commands(client: TelegramClient, chat_id: int) -> list[dict[st
     bot_info = getattr(getattr(full, "full_user", None), "bot_info", None)
     commands = getattr(bot_info, "commands", None) or []
     return [{"command": c.command, "description": c.description} for c in commands]
+
+
+async def get_bot_menu_button(client: TelegramClient, chat_id: int) -> dict[str, str]:
+    """Lấy cấu hình nút menu thật của bot qua GetBotMenuButtonRequest.
+    Lưu ý: đối với nút BotMenuButton (web_app), frontend chỉ mở URL trong tab mới
+    thay vì nhúng Telegram Mini App WebView SDK đầy đủ (giải pháp đơn giản hoá)."""
+    entity = await client.get_entity(chat_id)
+    if not getattr(entity, "bot", False):
+        return {"type": "default", "text": "", "url": ""}
+    try:
+        res = await client(functions.bots.GetBotMenuButtonRequest(user_id=entity))
+    except FloodWaitError:
+        raise
+    except Exception as exc:
+        logger.debug("Không lấy được BotMenuButton cho %s: %s", chat_id, exc.__class__.__name__)
+        return {"type": "default", "text": "", "url": ""}
+    if isinstance(res, types.BotMenuButton):
+        return {
+            "type": "web_app",
+            "text": str(getattr(res, "text", "") or ""),
+            "url": str(getattr(res, "url", "") or ""),
+        }
+    if isinstance(res, types.BotMenuButtonCommands):
+        return {"type": "commands", "text": "Menu", "url": ""}
+    return {"type": "default", "text": "", "url": ""}
+
