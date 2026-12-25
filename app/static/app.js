@@ -138,6 +138,31 @@
     if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
     return (parts[0] || "TG").slice(0, 2).toUpperCase();
   }
+  function populateAvatar(container, accountId, chatId, displayName, extraClass, cacheBust) {
+    if (!container) return;
+    container.className = `tg-avatar${extraClass ? " " + extraClass : ""} ${avatarPalette(displayName)}`;
+    container.innerHTML = "";
+    const initSpan = document.createElement("span");
+    initSpan.className = "tg-avatar-initials";
+    initSpan.textContent = initials(displayName);
+    container.appendChild(initSpan);
+    if (!accountId) return;
+    const url = chatId === "me"
+      ? `/api/accounts/${accountId}/me/avatar${cacheBust ? "?t=" + cacheBust : ""}`
+      : `/api/accounts/${accountId}/dialogs/${chatId}/avatar${cacheBust ? "?t=" + cacheBust : ""}`;
+    const img = document.createElement("img");
+    img.className = "tg-avatar-img";
+    img.alt = "";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.onload = () => container.classList.add("has-photo");
+    img.onerror = () => {
+      container.classList.remove("has-photo");
+      img.remove();
+    };
+    img.src = url;
+    container.appendChild(img);
+  }
   function shortTime(iso) {
     if (!iso) return "";
     const d = new Date(iso);
@@ -432,8 +457,7 @@
         row.onclick = () => openDialog(d);
 
         const av = document.createElement("div");
-        av.className = `tg-avatar ${avatarPalette(d.title)}`;
-        av.textContent = initials(d.title);
+        populateAvatar(av, aid, d.id, d.title, "");
 
         const main = document.createElement("div");
         main.className = "tg-dialog-main";
@@ -481,8 +505,7 @@
     tgAppRoot?.classList.add("in-chat");
     if (activeChatTitle) activeChatTitle.textContent = d.title;
     if (activeChatAvatar) {
-      activeChatAvatar.textContent = initials(d.title);
-      activeChatAvatar.className = `tg-avatar ${avatarPalette(d.title)}`;
+      populateAvatar(activeChatAvatar, getActiveId(), d.id, d.title, "");
       activeChatAvatar.style.width = "38px";
       activeChatAvatar.style.height = "38px";
       activeChatAvatar.style.fontSize = "14px";
@@ -954,6 +977,9 @@
     try {
       await apiRequest(`/api/accounts/${aid}/settings/photo`, { method: "POST", body: form });
       fi.value = "";
+      if (profileBigAvatar) {
+        populateAvatar(profileBigAvatar, aid, "me", profileBigName?.textContent || "TG", "tg-profile-avatar", Date.now());
+      }
       showAlert(settingsAlert, "Đã đổi ảnh đại diện.", false);
     } catch (err) {
       showAlert(settingsAlert, err.message, true);
@@ -1168,11 +1194,10 @@
         await openDialog({ id: c.id, title: c.name, type: "user", muted: false, archived: false });
       };
       const av = document.createElement("div");
-      av.className = `tg-avatar ${avatarPalette(c.name)}`;
+      populateAvatar(av, getActiveId(), c.id, c.name, "");
       av.style.width = "44px";
       av.style.height = "44px";
       av.style.fontSize = "15px";
-      av.textContent = initials(c.name);
       const main = document.createElement("div");
       main.className = "tg-contact-main";
       const name = document.createElement("div");
@@ -1363,8 +1388,7 @@
       const fullName = `${p.first_name || ""} ${p.last_name || ""}`.trim() || "Tài khoản Telegram";
       if (profileBigName) profileBigName.textContent = fullName;
       if (profileBigAvatar) {
-        profileBigAvatar.textContent = initials(fullName);
-        profileBigAvatar.className = `tg-avatar tg-profile-avatar ${avatarPalette(fullName)}`;
+        populateAvatar(profileBigAvatar, aid, "me", fullName, "tg-profile-avatar");
       }
       checkNewSessions();
     } catch (_) {}

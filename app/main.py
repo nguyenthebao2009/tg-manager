@@ -960,9 +960,59 @@ async def api_update_photo(
     client = _require_client(request, account_id)
     try:
         data = await file.read(5 * 1024 * 1024 + 1)
-        return await tg_admin.update_profile_photo(client, data, file.filename or "avatar.jpg")
+        res = await tg_admin.update_profile_photo(client, data, file.filename or "avatar.jpg")
+        tg_media.invalidate_avatar_cache(account_id)
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/accounts/{account_id}/dialogs/{chat_id}/avatar")
+async def api_dialog_avatar(
+    account_id: int,
+    chat_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        data = await tg_media.get_avatar_bytes(client, account_id, chat_id)
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception:
+        return Response(status_code=404)
+    if not data:
+        return Response(status_code=404)
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=600"},
+    )
+
+
+@app.get("/api/accounts/{account_id}/me/avatar")
+async def api_me_avatar(
+    account_id: int,
+    request: Request,
+    session: AdminSession = Depends(require_session),
+):
+    del session
+    client = _require_client(request, account_id)
+    try:
+        me = await client.get_me()
+        data = await tg_media.get_avatar_bytes(client, account_id, int(me.id))
+    except FloodWaitError as exc:
+        raise HTTPException(status_code=429, detail=f"Telegram yêu cầu chờ {exc.seconds} giây.") from exc
+    except Exception:
+        return Response(status_code=404)
+    if not data:
+        return Response(status_code=404)
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=600"},
+    )
 
 
 @app.get("/api/accounts/{account_id}/settings/sessions")
